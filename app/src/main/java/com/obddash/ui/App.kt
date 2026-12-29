@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
@@ -82,6 +83,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -101,6 +103,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Sensors("Sensors", Icons.AutoMirrored.Filled.List),
     Codes("Codes", Icons.Default.Warning),
     Trips("Trips", Icons.Default.Place),
+    Adapter("Adapter", Icons.Default.Build),
 }
 
 @Composable
@@ -247,6 +250,9 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
                                 onShare = { trip -> shareCsv(context, vm.tripCsv(trip.id)) },
                                 onDelete = vm::deleteTrip,
                             )
+                            Tab.Adapter -> AdapterScreen(
+                                s, vm.link, onConnect = vm::connect, onProtocol = vm::setProtocolChoice,
+                            )
                         }
                     }
                 }
@@ -285,14 +291,14 @@ private fun TabRail(selected: Tab, s: UiState, onSelect: (Tab) -> Unit) {
             .width(76.dp)
             .glass(RoundedCornerShape(26.dp))
             .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
-        Tab.entries.forEach { t -> TabItem(t, t == selected, s, Modifier.fillMaxWidth()) { onSelect(t) } }
+        Tab.entries.forEach { t -> TabItem(t, t == selected, s, Modifier.fillMaxWidth(), padding = 6.dp) { onSelect(t) } }
     }
 }
 
 @Composable
-private fun TabItem(t: Tab, selected: Boolean, s: UiState, modifier: Modifier, onClick: () -> Unit) {
+private fun TabItem(t: Tab, selected: Boolean, s: UiState, modifier: Modifier, padding: Dp = 9.dp, onClick: () -> Unit) {
     val bg by animateColorAsState(if (selected) DashColors.Accent.copy(alpha = 0.14f) else Color.Transparent, label = "tabBg")
     val fg by animateColorAsState(if (selected) DashColors.Accent else DashColors.Muted, label = "tabFg")
     Column(
@@ -300,7 +306,7 @@ private fun TabItem(t: Tab, selected: Boolean, s: UiState, modifier: Modifier, o
             .clip(RoundedCornerShape(24.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
+            .padding(vertical = padding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         TabIcon(t, s, fg)
