@@ -56,7 +56,9 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 </details>
 
 ## Features
-- Connects to **paired** Bluetooth Classic (SPP) ELM327 adapters, including cheap clones (it falls back to RFCOMM channel 1)
+- Connects to **paired** Bluetooth Classic (SPP) ELM327 adapters, including cheap clones: it tries an insecure socket, a secure one and RFCOMM channel 1, and remembers which one worked
+- Finds the car's protocol automatically and remembers it. If the automatic search fails, it restarts the adapter and tries each protocol in turn, including the slow K-line ones (ISO 9141-2 and KWP2000) used by many older cars
+- **Adapter** tab: shows the state of the Bluetooth link, the adapter and the car, the protocol, read speed and response time, with a live terminal of the commands and replies and a protocol selector (see [If it doesn't connect](#if-it-doesnt-connect))
 - Large animated arc gauges for **RPM** (red zone from 6500) and **Speed**
 - Tiles for battery voltage, throttle, engine load, coolant, intake air, manifold pressure, MAF, timing advance and fuel level, each with a range bar and warning colours, plus **instant fuel economy** and a live **trip fuel average** (km/L or mpg, estimated from the MAF sensor; the average appears after the first 0.5 km)
 - Asks the car which PIDs it supports and hides the tiles it doesn't support
@@ -91,7 +93,7 @@ Minimum Android version: 8.0 (API 26).
 ```
 ./gradlew testDebugUnitTest lintRelease
 ```
-Unit tests cover the OBD reply, trouble-code, readiness and VIN parsers, the driving score and trip storage. GitHub Actions runs the tests, lint and a release build on every push and pull request.
+Unit tests cover the connection and protocol search (against a simulated adapter), the OBD reply, trouble-code, readiness and VIN parsers, the driving score and trip storage. GitHub Actions runs the tests, lint and a release build on every push and pull request.
 
 ### Release build
 Release builds are minified with R8, can't be debugged, and are signed with the key named in `keystore.properties` in the project root. That file and the keystore stay out of git:
@@ -107,6 +109,17 @@ Then run `./gradlew assembleRelease`; the APK is `app/build/outputs/apk/release/
 1. Plug the adapter into the car's OBD-II port and turn the ignition on.
 2. Pair the adapter in Android **Settings → Bluetooth**. The PIN is usually `1234` or `0000`.
 3. Open OBD Dash, allow the Nearby devices permission, and tap your adapter. Allowing location too (optional) records each trip's route for the trip map.
+
+The first connection to a car can take a couple of minutes, because every protocol may have to be tried. Later ones start with what worked last time.
+
+### If it doesn't connect
+Open the **Adapter** tab and look at which part failed:
+- **Adapter: Failed** means the phone couldn't open the Bluetooth link. Check that the adapter is plugged in and paired, and that no other OBD app is connected to it; most adapters accept one connection at a time.
+- **Car (ECU): No answer** means the adapter works but the car didn't reply. Turn the ignition on, or start the engine, and connect again.
+
+If you know your car's protocol, pick it under **Protocol to use**. Only that one is then tried, on the next connection; **Automatic** goes back to trying them all.
+
+To report a problem, tap **Copy** in the terminal, or copy `Android/data/com.obddash/files/connection-log.txt` from the phone over USB. The file stays on the phone and has the date, phone model, Bluetooth errors and adapter replies of each connection attempt. It doesn't include the VIN or live sensor data.
 
 ## Android Auto
 The car screen shows the RPM and speed gauges plus six sensor tiles with running graphs. Its buttons are Codes (read-only), Connect, Demo, units and theme.
@@ -136,7 +149,11 @@ app/src/main/java/com/obddash/
   ObdApp.kt              Application; owns the shared ObdController
   ObdController.kt       connection lifecycle, polling loop, demo simulator, codes, trips
   car/                   Android Auto: service, gauge screen (Canvas renderer), codes list
-  obd/Elm327.kt          Bluetooth socket and ELM327 command I/O, init sequence
+  obd/Elm327.kt          ELM327 command I/O, init sequence and protocol search
+  obd/BtSockets.kt       ways to open the Bluetooth socket, with a timeout
+  obd/ObdProtocol.kt     protocols that can be chosen on the Adapter tab
+  obd/LinkMonitor.kt     link state and terminal lines for the Adapter tab
+  obd/ConnectionTrace.kt text of a connection attempt for connection-log.txt
   obd/ObdParser.kt       response parsing (PIDs, supported-PID bitmasks, ATRV)
   obd/Pid.kt             PID definitions and decoders (add new PIDs here)
   obd/Dtc.kt             trouble-code parsing (CAN and non-CAN) and descriptions
@@ -144,6 +161,7 @@ app/src/main/java/com/obddash/
   trips/DrivingScore.kt  driving score and hard braking / acceleration detection
   trips/LocationTracker.kt  GPS for trip routes
   ui/App.kt              permissions, navigation, top bar, connect screen
+  ui/AdapterScreen.kt    adapter tab: link status, protocol selector and terminal
   ui/CodesScreen.kt      trouble codes tab
   ui/TripsScreen.kt      trip history tab
   ui/TripDetail.kt       trip detail page with stats, score and graphs
@@ -155,7 +173,7 @@ app/src/main/java/com/obddash/
 
 app/src/test/java/com/obddash/
   ProfileTest.kt         car profile (redline, fuel price, saving) and VIN decoding
-  obd/                   OBD reply, trouble-code and readiness parsers
+  obd/                   connection and protocol search, link monitor, OBD reply, trouble-code and readiness parsers
   trips/                 driving score and trip storage
 
 .github/workflows/ci.yml   tests, lint and release build on GitHub Actions
