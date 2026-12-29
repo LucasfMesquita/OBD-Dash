@@ -3,10 +3,11 @@ package com.obddash.obd
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothSocket
-import kotlinx.coroutines.CancellationException
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,18 +15,29 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.IOException
-import java.util.UUID
+import java.io.InputStream
+import java.io.OutputStream
 import kotlin.concurrent.thread
 
-class EcuNotRespondingException : IOException(
-    "The adapter is connected, but the car didn't answer. Turn the ignition ON (or start the engine) and try again."
+/** [details] says what the adapter reported for each protocol. */
+class EcuNotRespondingException(details: String) : IOException(
+    "The adapter is connected, but the car didn't answer. Turn the ignition ON (or start the engine) and try again." +
+        "\n\n$details"
 )
 
-/** Talks to an ELM327-compatible adapter over a Bluetooth Classic serial (SPP) socket. */
-class Elm327 private constructor(private val socket: BluetoothSocket) : Closeable {
+/** No way of opening the Bluetooth link worked; the message lists what each attempt reported. */
+class AdapterUnreachableException(message: String) : IOException(message)
 
-    private val input = socket.inputStream
-    private val output = socket.outputStream
+/** Talks to an ELM327-compatible adapter over a serial link (normally a Bluetooth SPP socket). */
+class Elm327 internal constructor(
+    private val input: InputStream,
+    private val output: OutputStream,
+    /** How the Bluetooth link was opened, so the same way can be tried first next time. */
+    val socketMode: SocketMode? = null,
+    private val listener: LinkListener? = null,
+    private val link: Closeable,
+) : Closeable {
+
     private val lock = Mutex()
 
     /**
@@ -52,7 +64,7 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
                     if (c == '>') {
                         replies.trySend(sb.toString())
                         sb.setLength(0)
-                    } else {
+                    } else if (c != '\u0000') { // some clones send stray NUL bytes
                         sb.append(c)
                     }
                 }
@@ -67,18 +79,27 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
     /** Commands in a row that got no reply at all; a silent adapter is treated as a dropped link. */
     private var consecutiveTimeouts = 0
 
+    /** The last command timed out, so the adapter may still be working on it. */
+    private var outOfStep = false
+
     /** Sends one command and returns everything up to the '>' prompt ("" on timeout). */
     suspend fun send(command: String, timeoutMs: Long = 1500): String = lock.withLock {
-        // Discard replies left over from a previous timed-out command.
+        if (outOfStep) {
+            // Any character interrupts a busy ELM327, and an idle one ignores a space. Waiting for
+            // the prompt here stops the late reply from being taken as the answer to this command.
+            write(" ")
+            withTimeoutOrNull(RESYNC_MS) { replies.receive() }
+            outOfStep = false
+        }
         while (replies.tryReceive().isSuccess) Unit
 
-        withContext(Dispatchers.IO) {
-            output.write("$command\r".toByteArray(Charsets.US_ASCII))
-            output.flush()
-        }
+        val sent = System.nanoTime()
+        write("$command\r")
 
         val reply = withTimeoutOrNull(timeoutMs) { replies.receive() }
+        listener?.exchange(command, reply, (System.nanoTime() - sent) / 1_000_000)
         if (reply == null) {
+            outOfStep = true
             if (++consecutiveTimeouts >= MAX_SILENT_COMMANDS) {
                 throw IOException("The adapter stopped responding")
             }
@@ -88,23 +109,133 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
         reply.replace("SEARCHING...", "").trim()
     }
 
-    /** Resets and configures the adapter, then waits for the car. Returns the protocol name. */
-    suspend fun initialize(): String {
-        send("ATZ", 4000)     // reset
-        send("ATE0")          // echo off
+    private suspend fun write(text: String) = withContext(Dispatchers.IO) {
+        output.write(text.toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** Resets the adapter. Clones can miss the first reset, so it's sent again if nothing comes back. */
+    internal suspend fun reset() {
+        repeat(RESET_ATTEMPTS) {
+            if (send("ATZ", 4000).isNotEmpty()) {
+                delay(RESET_SETTLE_MS)
+                return
+            }
+        }
+        throw IOException("connected, but the adapter didn't reply")
+    }
+
+    /**
+     * Configures the adapter (already [reset]) and finds the car's protocol. Returns its name.
+     *
+     * Order: the protocol that worked last time, automatic search, then (when [thorough]) a warm
+     * restart with adaptive timing off, automatic search again, and each protocol in turn.
+     * With [only] set, no other protocol is tried.
+     */
+    suspend fun initialize(
+        lastProtocol: String? = null,
+        thorough: Boolean = true,
+        only: ObdProtocol = ObdProtocol.AUTO,
+    ): String {
+        configure()
         version = send("ATI").lines().lastOrNull { it.isNotBlank() }?.trim()
+        send("ATDPN")         // only for the log: the protocol the adapter had stored
+        val voltage = send("ATRV")
+        attempts.clear()
+        val found = if (only != ObdProtocol.AUTO) {
+            tryProtocol(only.number, CHOSEN_PROTOCOL_MS) || (thorough && recover(only))
+        } else {
+            (lastProtocol != null && tryProtocol(lastProtocol, SINGLE_PROTOCOL_MS)) ||
+                tryProtocol("0", SEARCH_MS) ||
+                (thorough && recover(only))
+        }
+        if (!found) {
+            throw EcuNotRespondingException(
+                "${version ?: "Unknown adapter"} · ${voltage.ifEmpty { "no voltage" }}\n" +
+                    attempts.entries.joinToString("\n") { "${it.key}: ${it.value}" } +
+                    if (only == ObdProtocol.AUTO) ""
+                    else "\nOnly ${only.label} was tried. Choose Automatic on the Adapter tab to try them all."
+            )
+        }
+
+        val name = send("ATDP").removePrefix("AUTO,").trim()
+        // "A6" = protocol 6, found automatically. Some clones don't know ATDPN and answer "?".
+        val number = Regex("^A?([1-9A-C])$").find(send("ATDPN").trim())?.groupValues?.get(1)
+            ?: selected.takeIf { it != "0" }
+        protocolNumber = number
+        // Protocol numbers 6–9 (and A–C on STN chips) are CAN, which formats DTC replies differently.
+        isCan = if (number != null) number in setOf("6", "7", "8", "9", "A", "B", "C") else "CAN" in name
+        return name.ifEmpty { "Unknown protocol" }
+    }
+
+    private suspend fun configure() {
+        send("ATE0")          // echo off
         send("ATL0")          // linefeeds off
         send("ATS0")          // spaces off
         send("ATH0")          // headers off
         send("ATAT1")         // adaptive timing
-        send("ATSP0")         // auto-detect protocol
-        val reply = send("0100", 12000) // first request triggers the protocol search
-        if (ObdParser.dataBytes(reply, 0x00).isEmpty()) throw EcuNotRespondingException()
-        // Protocol numbers 6–9 (and A–C on STN chips) are CAN, which formats DTC replies differently.
-        val number = send("ATDPN").trim().removePrefix("A").take(1)
-        isCan = number in setOf("6", "7", "8", "9", "A", "B", "C")
-        return send("ATDP").removePrefix("AUTO,").trim().ifEmpty { "Unknown protocol" }
     }
+
+    /** Selects a protocol and checks that the car answers on it. */
+    private suspend fun tryProtocol(number: String, timeoutMs: Long, retry: Boolean = true): Boolean {
+        selected = number
+        if (number in K_LINE) delay(K_LINE_QUIET_MS)
+        send("ATSP$number")
+        if (carAnswers(timeoutMs)) return true
+        if (!retry) return false
+        delay(RETRY_PAUSE_MS)
+        return carAnswers(timeoutMs) // the first request often only wakes the bus up
+    }
+
+    private suspend fun carAnswers(timeoutMs: Long): Boolean {
+        val reply = send("0100", timeoutMs)
+        attempts[if (selected == "0") "Auto" else "Protocol $selected"] = summary(reply)
+        if (ObdParser.dataBytes(reply, 0x00).isNotEmpty()) return true
+        // "NO DATA" means the bus works but nobody answered this request, so ask for the RPM instead.
+        return "NO DATA" in reply && ObdParser.dataBytes(send("010C", timeoutMs), 0x0C).isNotEmpty()
+    }
+
+    /** What the adapter said for each protocol tried, for the error message. */
+    private val attempts = LinkedHashMap<String, String>()
+
+    private fun summary(reply: String): String =
+        reply.split('\r', '\n').map { it.trim() }.lastOrNull { it.isNotEmpty() }?.take(40) ?: "no reply"
+
+    private suspend fun recover(only: ObdProtocol): Boolean {
+        send("ATWS", 4000)    // warm restart
+        delay(K_LINE_QUIET_MS) // the first search may have ended on a K-line protocol
+        configure()
+        // Clones often get adaptive timing wrong and stop listening before the car has answered.
+        send("ATAT0")
+        send("ATSTFF")        // wait up to 1 s for the car
+        val found = when (only) {
+            ObdProtocol.AUTO -> tryProtocol("0", SEARCH_MS) ||
+                PROTOCOL_ORDER.any { tryProtocol(it, SINGLE_PROTOCOL_MS, retry = false) } ||
+                tryEngineEcuOnly()
+            ObdProtocol.CAN_11_500 -> tryProtocol(only.number, CHOSEN_PROTOCOL_MS) || tryEngineEcuOnly()
+            else -> tryProtocol(only.number, CHOSEN_PROTOCOL_MS)
+        }
+        if (!found) return false
+        // Fixed timing makes every reading slow, so go back to adaptive if this car copes with it.
+        send("ATAT1")
+        if (!carAnswers(SINGLE_PROTOCOL_MS)) send("ATAT0")
+        return true
+    }
+
+    /** Some cars ignore the broadcast address on 11-bit CAN but answer the engine ECU's own one. */
+    private suspend fun tryEngineEcuOnly(): Boolean {
+        send("ATSP6")
+        send("ATSH7E0")
+        selected = "6"
+        return carAnswers(SINGLE_PROTOCOL_MS)
+    }
+
+    /** The protocol last selected with ATSP ("0" = automatic). */
+    private var selected = "0"
+
+    /** The car's protocol number once initialized, or null if the adapter couldn't tell. */
+    var protocolNumber: String? = null
+        private set
 
     var isCan: Boolean = true
         private set
@@ -142,54 +273,77 @@ class Elm327 private constructor(private val socket: BluetoothSocket) : Closeabl
     }
 
     override fun close() {
-        runCatching { socket.close() }
+        runCatching { link.close() }
     }
 
     companion object {
-        private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        private const val TAG = "Elm327"
 
         /** ~15 s of total silence (10 × 1.5 s timeouts) before giving up on the link. */
         private const val MAX_SILENT_COMMANDS = 10
 
-        @SuppressLint("MissingPermission")
-        suspend fun connect(adapter: BluetoothAdapter, device: BluetoothDevice): Elm327 =
-            withContext(Dispatchers.IO) {
-                // Discovery slows connections; cancelling needs BLUETOOTH_SCAN on 12+, so ignore failures.
-                runCatching { adapter.cancelDiscovery() }
-                val socket = openSocket(device)
-                try {
-                    ensureActive()
-                } catch (c: CancellationException) {
-                    socket.close()
-                    throw c
-                }
-                Elm327(socket)
-            }
+        private const val RESYNC_MS = 700L
+        private const val RESET_ATTEMPTS = 2
+        private const val RESET_SETTLE_MS = 300L
+        private const val RETRY_PAUSE_MS = 500L
 
+        /** Automatic search tries every protocol; the 5-baud ones take several seconds each. */
+        private const val SEARCH_MS = 20_000L
+        private const val SINGLE_PROTOCOL_MS = 6_000L
+
+        /** A protocol the user picked gets more time, since nothing else will be tried. */
+        private const val CHOSEN_PROTOCOL_MS = 10_000L
+
+        /** ISO 9141-2 and KWP: the car only accepts a new start after 5 s of silence on the line. */
+        private val K_LINE = setOf("3", "4", "5")
+        private const val K_LINE_QUIET_MS = 5_500L
+
+        /** CAN first (most cars since about 2008), then KWP, ISO 9141-2 and J1850. */
+        private val PROTOCOL_ORDER = listOf("6", "8", "7", "9", "5", "4", "3", "1", "2")
+
+        /** Android needs a moment to release the previous socket before the next one can connect. */
+        private const val FIRST_PAUSE_MS = 500L
+        private const val NEXT_PAUSE_MS = 1_000L
+
+        /**
+         * Opens the link and resets the adapter, trying each [SocketMode] in turn. A link only
+         * counts once the adapter has replied: some connect in a mode that carries no data.
+         */
         @SuppressLint("MissingPermission")
-        private fun openSocket(device: BluetoothDevice): BluetoothSocket {
-            val standard = device.createRfcommSocketToServiceRecord(SPP_UUID)
-            try {
-                standard.connect()
-                return standard
-            } catch (e: IOException) {
-                runCatching { standard.close() }
-                // Many cheap clones don't advertise SPP properly; RFCOMM channel 1 usually works.
-                val fallback = try {
-                    device.javaClass
-                        .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-                        .invoke(device, 1) as BluetoothSocket
-                } catch (ignored: Exception) {
-                    throw e
-                }
+        suspend fun connect(
+            adapter: BluetoothAdapter,
+            device: BluetoothDevice,
+            preferred: SocketMode? = null,
+            rounds: Int = 2,
+            listener: LinkListener? = null,
+            onAttempt: (attempt: Int, total: Int) -> Unit = { _, _ -> },
+        ): Elm327 {
+            // Discovery slows connections; cancelling needs BLUETOOTH_SCAN on 12+, so ignore failures.
+            runCatching { adapter.cancelDiscovery() }
+            val modes = SocketMode.ladder(preferred, rounds)
+            val failures = LinkedHashMap<SocketMode, String>()
+            modes.forEachIndexed { i, mode ->
+                onAttempt(i + 1, modes.size)
+                delay(if (i == 0) FIRST_PAUSE_MS else NEXT_PAUSE_MS)
+                var elm: Elm327? = null
                 try {
-                    fallback.connect()
-                    return fallback
-                } catch (e2: IOException) {
-                    runCatching { fallback.close() }
-                    throw e2
+                    val socket = BtSockets.open(device, mode)
+                    elm = Elm327(socket.inputStream, socket.outputStream, mode, listener, socket)
+                    listener?.bluetooth(mode)
+                    elm.reset()
+                    return elm
+                } catch (e: IOException) {
+                    elm?.close()
+                    currentCoroutineContext().ensureActive() // closing the socket to cancel also lands here
+                    Log.w(TAG, "${mode.label} failed", e)
+                    listener?.bluetooth(mode, e.message ?: e.javaClass.simpleName)
+                    failures[mode] = e.message ?: e.javaClass.simpleName
+                } catch (t: Throwable) { // cancelled, or permission denied
+                    elm?.close()
+                    throw t
                 }
             }
+            throw AdapterUnreachableException(failures.entries.joinToString("\n") { "${it.key.label}: ${it.value}" })
         }
     }
 }

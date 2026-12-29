@@ -5,12 +5,17 @@ import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.SystemClock
+import com.obddash.obd.AdapterUnreachableException
+import com.obddash.obd.ConnectionTrace
 import com.obddash.obd.Dtc
 import com.obddash.obd.EcuNotRespondingException
 import com.obddash.obd.Elm327
+import com.obddash.obd.LinkMonitor
 import com.obddash.obd.ObdParser
+import com.obddash.obd.ObdProtocol
 import com.obddash.obd.Pid
 import com.obddash.obd.Readiness
+import com.obddash.obd.SocketMode
 import com.obddash.trips.DrivingScore
 import com.obddash.trips.Fix
 import com.obddash.trips.LocationTracker
@@ -115,6 +120,8 @@ data class UiState(
     val bluetoothOn: Boolean = false,
     val pairedDevices: List<PairedDevice> = emptyList(),
     val lastAddress: String? = null,
+    /** The only protocol to try, or automatic. */
+    val protocolChoice: ObdProtocol = ObdProtocol.AUTO,
     val codes: CodesState = CodesState(),
     val trips: List<Trip> = emptyList(),
     val recordingTripId: Long? = null,
@@ -167,6 +174,7 @@ class ObdController(app: Application) {
         }
     }
 
+    private val traceDir: File? = app.getExternalFilesDir(null)
     private val prefs = app.getSharedPreferences("obddash", Context.MODE_PRIVATE)
     private val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
     private val tripStore = TripStore(File(app.filesDir, "trips"))
@@ -183,12 +191,16 @@ class ObdController(app: Application) {
             carTiles = prefs.getString(KEY_CAR_TILES, null)
                 ?.let { saved -> cleanCarTiles(saved.split(',')) } ?: DEFAULT_CAR_TILES,
             lastAddress = prefs.getString(KEY_LAST, null),
+            protocolChoice = prefs.getString(KEY_PROTOCOL_CHOICE, null)?.let(ObdProtocol::of) ?: ObdProtocol.AUTO,
             bluetoothAvailable = adapter != null,
             trips = tripStore.load(),
             profile = profileStore.load(),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** The link to the adapter in detail, for the Adapter tab. */
+    val link = LinkMonitor()
 
     private var session: Job? = null
     private var codesJob: Job? = null
@@ -236,6 +248,12 @@ class ObdController(app: Application) {
         autoConnectTried = true
         connect(last)
         return true
+    }
+
+    /** Takes effect the next time the app connects. */
+    fun setProtocolChoice(protocol: ObdProtocol) {
+        prefs.edit().putString(KEY_PROTOCOL_CHOICE, protocol.number).apply()
+        _state.update { it.copy(protocolChoice = protocol) }
     }
 
     fun toggleUnits() = setImperial(!_state.value.imperial)
@@ -351,11 +369,24 @@ class ObdController(app: Application) {
                 )
             }
             var reachedConnected = false
+            val trace = ConnectionTrace()
+            link.begin(name, reconnecting, trace)
             try {
-                val e = Elm327.connect(bt, device).also { elm = it }
+                // What worked last time with this adapter goes first.
+                val lastMode = prefs.getString(KEY_SOCKET_MODE + address, null)
+                    ?.let { saved -> SocketMode.entries.find { it.name == saved } }
+                val e = Elm327.connect(bt, device, lastMode, rounds = if (reconnecting) 1 else 2, link) { attempt, total ->
+                    if (!reconnecting) _state.update { it.copy(message = "Connecting to $name ($attempt/$total)…") }
+                }.also { elm = it }
                 _state.update { it.copy(message = "Talking to the car…") }
-                val protocol = e.initialize()
+                val protocol = e.initialize(
+                    lastProtocol = prefs.getString(KEY_PROTOCOL + address, null),
+                    thorough = !reconnecting,
+                    only = _state.value.protocolChoice,
+                )
                 val supportedCodes = e.supportedPids()
+                link.connected(protocol, e.version)
+                saveTrace(trace, "connected")
                 // If the car won't say what it supports, fall back to the dashboard set.
                 val pids = if (supportedCodes.isEmpty()) Pid.entries.filter { it.dashboard }.toSet()
                 else Pid.entries.filter { it.code in supportedCodes }.toSet()
@@ -363,7 +394,11 @@ class ObdController(app: Application) {
                     .filter { Pid.byCode[it] == null && !Pid.isBitmask(it) }
                     .sorted()
 
-                prefs.edit().putString(KEY_LAST, address).apply()
+                prefs.edit()
+                    .putString(KEY_LAST, address)
+                    .putString(KEY_SOCKET_MODE + address, e.socketMode?.name)
+                    .putString(KEY_PROTOCOL + address, e.protocolNumber)
+                    .apply()
                 _state.update {
                     it.copy(
                         conn = ConnState.Connected, message = null, protocol = protocol,
@@ -380,8 +415,11 @@ class ObdController(app: Application) {
                 if (_state.value.carVin == null) launch { readVin(e, autofill = true) }
                 pollLoop(e, pids, rawCodes)
             } catch (c: CancellationException) {
+                if (!reachedConnected) saveTrace(trace, "cancelled")
                 throw c
             } catch (t: Throwable) {
+                link.failed(t)
+                if (!reachedConnected) saveTrace(trace, t.toString())
                 elm?.close()
                 elm = null
                 val wasRecovering = reconnectAttempt > 0
@@ -402,6 +440,22 @@ class ObdController(app: Application) {
                     finishTrip()
                     _state.update { it.copy(conn = ConnState.Error, message = friendlyError(t), values = emptyMap()) }
                 }
+            }
+        }
+    }
+
+    /**
+     * Appends one connection attempt to Android/data/com.obddash/files/connection-log.txt, which
+     * can be copied over USB. Runs on the store thread, so it also works from a cancelled session.
+     */
+    private fun saveTrace(trace: ConnectionTrace, result: String) {
+        val dir = traceDir ?: return
+        val entry = "=== ${java.util.Date()} · ${android.os.Build.MODEL}\n${trace}Result: $result\n\n"
+        scope.launch(storeDispatcher) {
+            runCatching {
+                val file = File(dir, "connection-log.txt")
+                if (file.length() > MAX_TRACE_FILE) file.delete()
+                file.appendText(entry)
             }
         }
     }
@@ -450,6 +504,7 @@ class ObdController(app: Application) {
                 rate = responses * 1000f / (now - windowStart)
                 responses = 0
                 windowStart = now
+                link.rate(rate)
             }
             publish(values.toMap(), voltage, rate, raw.toMap())
         }
@@ -585,6 +640,7 @@ class ObdController(app: Application) {
         codesJob = null
         session?.cancel()
         session = null
+        link.stopped()
         elm?.close()
         elm = null
         finishTrip()
@@ -750,6 +806,8 @@ class ObdController(app: Application) {
     private fun friendlyError(t: Throwable): String = when (t) {
         is SecurityException -> "Bluetooth permission was denied."
         is EcuNotRespondingException -> t.message!!
+        is AdapterUnreachableException -> "Couldn't reach the adapter. Make sure it's plugged in, the ignition is on, " +
+            "and no other OBD app is connected to it.\n\n${t.message}"
         is IOException -> "Lost connection to the adapter. Make sure it's plugged in, the ignition is on, " +
             "and no other app is connected to it."
         else -> t.message ?: t.javaClass.simpleName
@@ -767,6 +825,12 @@ class ObdController(app: Application) {
         const val KEY_APP_THEME = "app_theme"
         const val KEY_CAR_TILES = "car_tiles"
         const val KEY_LAST = "last_device"
+        const val KEY_PROTOCOL_CHOICE = "protocol_choice"
+
+        // Followed by the adapter's address
+        const val KEY_SOCKET_MODE = "socket_mode_"
+        const val KEY_PROTOCOL = "protocol_"
+        const val MAX_TRACE_FILE = 500_000L
         const val AUTOSAVE_MS = 30_000L
 
         /** ~3 minutes of retries (3 × 3 s, then 10 s apart) before a dropped link ends the trip. */
