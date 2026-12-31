@@ -244,10 +244,42 @@ class Elm327 internal constructor(
     var version: String? = null
         private set
 
-    /** Reads a mode-01 PID and returns its data bytes as hex ("00 07 E5 00"), or null if no answer. */
-    suspend fun readRaw(code: Int): String? =
-        ObdParser.dataBytes(send("01%02X".format(code)), code).firstOrNull()
-            ?.joinToString(" ") { "%02X".format(it) }
+    /** More than one ECU answers, so the adapter has to wait for all of them. */
+    private var severalEcus = false
+
+    /** The adapter understands "010C1": pass on the first reply without waiting for more. */
+    private var firstReplyOnly = false
+    private var quickMisses = 0
+    private var quickFallbacks = 0
+
+    /**
+     * After each reply the adapter normally keeps listening in case another ECU answers too, which
+     * takes a good part of every request on older protocols. When only one ECU answered
+     * [supportedPids], this checks whether the adapter can be told to stop at the first reply.
+     */
+    suspend fun speedUp(probe: Int) {
+        firstReplyOnly = !severalEcus && (1..2).all {
+            ObdParser.dataBytes(send("01%02X1".format(probe)), probe).isNotEmpty()
+        }
+    }
+
+    /** Reads a mode-01 PID and returns the adapter's reply. */
+    suspend fun readSensor(code: Int): String {
+        val command = "01%02X".format(code)
+        val quick = firstReplyOnly && quickMisses < MAX_QUICK_MISSES
+        val reply = send(if (quick) "${command}1" else command)
+        val answered = ObdParser.dataBytes(reply, code).isNotEmpty()
+        when {
+            quick -> quickMisses = if (answered) 0 else quickMisses + 1
+            // The normal form works where the quick one kept failing. That also happens when the
+            // ignition comes back on, so it takes a few times before the quick form is dropped.
+            firstReplyOnly && answered -> {
+                quickMisses = 0
+                if (++quickFallbacks >= MAX_QUICK_FALLBACKS) firstReplyOnly = false
+            }
+        }
+        return reply
+    }
 
     /** Check-engine light, stored code count and readiness monitors (mode 01 PID 01), merged across ECUs. */
     suspend fun readiness(): Readiness? = Readiness.parse(ObdParser.dataBytes(send("0101", 3000), 0x01))
@@ -267,7 +299,9 @@ class Elm327 internal constructor(
         val result = mutableSetOf<Int>()
         for (base in 0x00..0x60 step 0x20) {
             if (base != 0 && base !in result) break
-            result += ObdParser.supported(send("01%02X".format(base), 4000), base)
+            val reply = send("01%02X".format(base), 4000)
+            if (ObdParser.dataBytes(reply, base).size > 1) severalEcus = true
+            result += ObdParser.supported(reply, base)
         }
         return result
     }
@@ -281,6 +315,10 @@ class Elm327 internal constructor(
 
         /** ~15 s of total silence (10 × 1.5 s timeouts) before giving up on the link. */
         private const val MAX_SILENT_COMMANDS = 10
+
+        /** Quick requests in a row without an answer before trying the normal form. */
+        private const val MAX_QUICK_MISSES = 3
+        private const val MAX_QUICK_FALLBACKS = 3
 
         private const val RESYNC_MS = 700L
         private const val RESET_ATTEMPTS = 2

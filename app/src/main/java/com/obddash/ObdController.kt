@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.SystemClock
 import com.obddash.obd.AdapterUnreachableException
+import com.obddash.obd.CarSilence
 import com.obddash.obd.ConnectionTrace
 import com.obddash.obd.Dtc
 import com.obddash.obd.EcuNotRespondingException
@@ -14,6 +15,7 @@ import com.obddash.obd.LinkMonitor
 import com.obddash.obd.ObdParser
 import com.obddash.obd.ObdProtocol
 import com.obddash.obd.Pid
+import com.obddash.obd.PollPlan
 import com.obddash.obd.Readiness
 import com.obddash.obd.SocketMode
 import com.obddash.trips.DrivingScore
@@ -43,7 +45,6 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -206,6 +207,7 @@ class ObdController(app: Application) {
     private var codesJob: Job? = null
     private var elm: Elm327? = null
     private var recorder: TripRecorder? = null
+    private val carSilence = CarSilence(TRIP_END_SILENCE_MS)
     private var lastAutosave = 0L
     private var autoConnectTried = false
     private var demoCodesCleared = false
@@ -385,6 +387,7 @@ class ObdController(app: Application) {
                     only = _state.value.protocolChoice,
                 )
                 val supportedCodes = e.supportedPids()
+                if (Pid.RPM.code in supportedCodes) e.speedUp(Pid.RPM.code)
                 link.connected(protocol, e.version)
                 saveTrace(trace, "connected")
                 // If the car won't say what it supports, fall back to the dashboard set.
@@ -408,6 +411,7 @@ class ObdController(app: Application) {
                 }
                 reachedConnected = true
                 reconnectAttempt = 0
+                carSilence.answered(SystemClock.elapsedRealtime())
                 // After a reconnect, carry on with the same trip and keep the graphs (they show a gap).
                 if (recorder == null) startTrip(demo = false)
                 if (historyJob == null) startHistory()
@@ -422,6 +426,8 @@ class ObdController(app: Application) {
                 if (!reachedConnected) saveTrace(trace, t.toString())
                 elm?.close()
                 elm = null
+                // The adapter came back but the car didn't, so this isn't just a dropped link.
+                if (t is EcuNotRespondingException && carSilence.missed(SystemClock.elapsedRealtime())) finishTrip()
                 val wasRecovering = reconnectAttempt > 0
                 if ((reachedConnected || wasRecovering) && t !is SecurityException && reconnectAttempt < MAX_RECONNECTS) {
                     reconnectAttempt++
@@ -461,43 +467,46 @@ class ObdController(app: Application) {
     }
 
     /**
-     * Three priority tiers so the dashboard stays responsive however many PIDs the car offers:
-     * fast PIDs every cycle, two dashboard PIDs per cycle, one background PID per cycle.
+     * Reads one sensor at a time, in the order [PollPlan] gives, and shows each value as it arrives.
+     * When the car stops answering (ignition off) the trip ends, and the next answer starts a new one.
      */
     private suspend fun pollLoop(e: Elm327, pids: Set<Pid>, rawCodes: List<Int>) {
-        val fast = pids.filter { it.fast }
-        val dashboard = pids.filter { !it.fast && it.dashboard }
-        val background: List<Int> = (pids.filter { !it.dashboard }.map { it.code } + rawCodes).sorted()
+        val plan = PollPlan(pids, rawCodes)
         val values = HashMap<Pid, Float>()
         val raw = HashMap<Int, String>()
         var voltage: Float? = null
-        var cycle = 0
-        var dashIndex = 0
-        var bgIndex = 0
+        var requests = 0
         var responses = 0
         var windowStart = SystemClock.elapsedRealtime()
+        var lastPublish = 0L
         var rate = 0f
+        var fresh = false // something new for the trip since the last publish
 
         while (currentCoroutineContext().isActive) {
-            val batch = ArrayList<Pid>(fast)
-            repeat(min(2, dashboard.size)) { batch += dashboard[dashIndex++ % dashboard.size] }
+            if (requests++ % VOLTAGE_EVERY == 0) ObdParser.voltage(e.send("ATRV"))?.let { voltage = it }
 
-            for (pid in batch) {
-                ObdParser.value(pid, e.send(pid.command))?.let {
-                    values[pid] = it
-                    responses++
-                }
-            }
-            if (background.isNotEmpty()) {
-                val code = background[bgIndex++ % background.size]
+            val code = plan.next()
+            if (code == null) {
+                delay(1_000) // nothing but the battery voltage to read
+                fresh = true
+            } else {
+                val reply = e.readSensor(code)
                 val pid = Pid.byCode[code]
-                if (pid != null) {
-                    ObdParser.value(pid, e.send(pid.command))?.let { values[pid] = it; responses++ }
+                val answered = if (pid != null) {
+                    ObdParser.value(pid, reply)?.also { values[pid] = it } != null
                 } else {
-                    e.readRaw(code)?.let { raw[code] = it; responses++ }
+                    ObdParser.hex(reply, code)?.also { raw[code] = it } != null
+                }
+                if (answered) {
+                    responses++
+                    fresh = true
+                    if (carSilence.answered(SystemClock.elapsedRealtime()) && recorder == null) startTrip(demo = false)
+                } else if (carSilence.missed(SystemClock.elapsedRealtime())) {
+                    finishTrip()
+                    values.clear() // don't leave the last readings on screen as if they were current
+                    raw.clear()
                 }
             }
-            if (cycle++ % 8 == 0) ObdParser.voltage(e.send("ATRV"))?.let { voltage = it }
 
             val now = SystemClock.elapsedRealtime()
             if (now - windowStart >= 1000) {
@@ -506,7 +515,12 @@ class ObdController(app: Application) {
                 windowStart = now
                 link.rate(rate)
             }
-            publish(values.toMap(), voltage, rate, raw.toMap())
+            // Fast cars answer dozens of times a second, more often than the screen needs.
+            if (now - lastPublish >= PUBLISH_MS) {
+                lastPublish = now
+                publish(values.toMap(), voltage, rate, raw.toMap(), record = fresh)
+                fresh = false
+            }
         }
     }
 
@@ -573,9 +587,12 @@ class ObdController(app: Application) {
         }
     }
 
-    private fun publish(values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>) {
+    /** With [record] off, the values are only repeats, so they don't count towards the trip. */
+    private fun publish(
+        values: Map<Pid, Float>, voltage: Float?, rate: Float, raw: Map<Int, String>, record: Boolean = true,
+    ) {
         val r = recorder
-        if (r != null) {
+        if (r != null && record) {
             r.update(values, voltage)
             val now = SystemClock.elapsedRealtime()
             if (now - lastAutosave >= AUTOSAVE_MS) {
@@ -832,6 +849,13 @@ class ObdController(app: Application) {
         const val KEY_PROTOCOL = "protocol_"
         const val MAX_TRACE_FILE = 500_000L
         const val AUTOSAVE_MS = 30_000L
+        const val PUBLISH_MS = 50L
+
+        /** Sensor requests between two battery voltage readings (every 10 s or so on a slow car). */
+        const val VOLTAGE_EVERY = 48
+
+        /** A trip ends once the car has been silent for longer than this. */
+        const val TRIP_END_SILENCE_MS = 30_000L
 
         /** ~3 minutes of retries (3 × 3 s, then 10 s apart) before a dropped link ends the trip. */
         const val MAX_RECONNECTS = 20

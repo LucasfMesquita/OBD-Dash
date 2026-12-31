@@ -4,8 +4,8 @@ package com.obddash.obd
  * Mode 01 PIDs the app can decode. Values are decoded into metric units;
  * the UI converts to imperial if requested.
  *
- * Polling priority: [fast] PIDs every cycle, [dashboard] PIDs next (they have tiles
- * and running graphs), everything else round-robins in the background for the Sensors tab.
+ * [PollPlan] reads [fast] PIDs most often, [dashboard] PIDs next (they have tiles and running
+ * graphs), and everything else in the background for the Sensors tab.
  */
 enum class Pid(
     val code: Int,
@@ -22,7 +22,7 @@ enum class Pid(
     // --- Dashboard ---------------------------------------------------------------
     RPM(0x0C, "RPM", "rpm", 0f, 8000f, 2, 0, { (it[0] * 256 + it[1]) / 4f }, fast = true, dashboard = true),
     SPEED(0x0D, "Speed", "km/h", 0f, 240f, 1, 0, { it[0].toFloat() }, fast = true, dashboard = true),
-    THROTTLE(0x11, "Throttle", "%", 0f, 100f, 1, 0, { it[0] * 100f / 255f }, fast = true, dashboard = true),
+    THROTTLE(0x11, "Throttle", "%", 0f, 100f, 1, 0, { it[0] * 100f / 255f }, dashboard = true),
     LOAD(0x04, "Engine load", "%", 0f, 100f, 1, 0, { it[0] * 100f / 255f }, dashboard = true),
     COOLANT(0x05, "Coolant", "°C", -40f, 130f, 1, 0, { it[0] - 40f }, dashboard = true),
     INTAKE_TEMP(0x0F, "Intake air", "°C", -40f, 80f, 1, 0, { it[0] - 40f }, dashboard = true),

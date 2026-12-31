@@ -66,7 +66,7 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 - Reconnects automatically to the last adapter you used
 - **Trouble codes** tab: shows whether the check-engine light is on, lists stored (mode 03) and pending (mode 07) codes with descriptions, and can clear codes (mode 04) after asking you to confirm
 - **Emissions readiness** on the Trouble codes tab: shows which of the car's emissions self-tests (catalyst, evap, O2 sensors, EGR and so on, or the diesel set) have finished since codes were last cleared, so you can tell whether the car is ready for an inspection. Also shown on the car screen's Codes list
-- **Trips** tab: a trip is recorded automatically each time you connect, with distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
+- **Trips** tab: a trip is recorded automatically each time you connect, and ends when you disconnect or the car stops answering for more than 30 seconds (ignition off); if the car answers again, a new trip starts. Each has distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
 - **Trip map:** with location allowed, each trip's route is recorded from the phone's GPS and drawn on an OpenStreetMap map on the trip's page, coloured by speed, with the graph cursor shown on the map. Optional: without location access, trips record as before
 - **Driving score:** each trip gets a 0–100 score. Hard braking and hard acceleration cost the most and are marked on the speed graph; time above 75% of the redline and idling beyond 20% of the trip cost a little. Older trips are scored from their logs
 - **Trip history:** totals for this week, month, year or all time (trips, distance, driving time, fuel, cost, economy, average score, longest trip), with a distance chart, and arrows to step back through earlier weeks, months and years. Demo trips aren't counted
@@ -155,6 +155,8 @@ app/src/main/java/com/obddash/
   obd/LinkMonitor.kt     link state and terminal lines for the Adapter tab
   obd/ConnectionTrace.kt text of a connection attempt for connection-log.txt
   obd/ObdParser.kt       response parsing (PIDs, supported-PID bitmasks, ATRV)
+  obd/PollPlan.kt        which sensor to read next
+  obd/CarSilence.kt      notices when the car stops answering, to end the trip
   obd/Pid.kt             PID definitions and decoders (add new PIDs here)
   obd/Dtc.kt             trouble-code parsing (CAN and non-CAN) and descriptions
   trips/Trips.kt         Trip model, JSON store, recorder, CSV logger and log reader
@@ -186,4 +188,4 @@ To add a new reading, add an entry to `Pid` with its mode-01 code, range and dec
 - If the Bluetooth connection drops in the middle of a drive, the trip is split into two.
 - Code descriptions cover common generic codes. Manufacturer-specific codes only show their category.
 - Adapters that only support BLE (some Vgate iCar Pro BLE or OBDLink CX models) need a separate BLE transport. Classic and "dual mode" adapters work.
-- Polling speed depends on the adapter. Cheap clones manage about 5–10 readings per second, so RPM, speed and throttle are polled every cycle and the other readings take turns.
+- Polling speed depends on the adapter. Cheap clones manage about 5–10 readings per second, and cars that use the older K-line protocols (ISO 9141-2, KWP) answer more slowly still, about 4 per second. RPM and speed therefore take two of every three requests, and the other readings take turns.

@@ -150,6 +150,70 @@ class Elm327Test {
         assertTrue("0100 -> NO DATA\\r\\r" in fake.trace.toString())
     }
 
+    /** Supported PIDs, then the speed-up check, then [reads] RPM readings. */
+    private fun readRpm(fake: FakeAdapter, reads: Int = 1): List<String> = runBlocking {
+        val elm = connect(fake)
+        elm.supportedPids()
+        elm.speedUp(0x0C)
+        fake.commands.clear()
+        List(reads) { elm.readSensor(0x0C) }
+    }
+
+    @Test
+    fun `stops at the first reply when one ECU answers`() {
+        val fake = FakeAdapter { if (it == "0100") "4100BE3EB810" else "410C1AF8" }
+        assertEquals(listOf("410C1AF8"), readRpm(fake))
+        assertEquals(listOf("010C1"), fake.commands)
+    }
+
+    @Test
+    fun `waits for every reply when several ECUs answer`() {
+        val fake = FakeAdapter { if (it == "0100") "4100BE3EB810\r410098180010" else "410C1AF8" }
+        readRpm(fake)
+        assertEquals(listOf("010C"), fake.commands)
+    }
+
+    @Test
+    fun `an adapter without the short form gets the normal one`() {
+        val fake = FakeAdapter {
+            when (it) {
+                "0100" -> "4100BE3EB810"
+                "010C" -> "410C1AF8"
+                else -> "?"
+            }
+        }
+        assertEquals(listOf("410C1AF8"), readRpm(fake))
+        assertEquals(listOf("010C"), fake.commands)
+    }
+
+    @Test
+    fun `goes back to the normal form if the short one stops working`() {
+        var broken = false
+        val fake = FakeAdapter {
+            when {
+                it == "0100" -> "4100BE3EB810"
+                it == "010C1" && broken -> "NO DATA"
+                else -> "410C1AF8"
+            }
+        }
+        readRpm(fake)
+        broken = true
+        runBlocking { repeat(20) { open!!.readSensor(0x0C) } }
+        assertEquals(List(5) { "010C" }, fake.commands.takeLast(5))
+    }
+
+    @Test
+    fun `keeps the short form after the ignition was off for a while`() {
+        var off = false
+        val fake = FakeAdapter { if (off) "NO DATA" else if (it == "0100") "4100BE3EB810" else "410C1AF8" }
+        readRpm(fake)
+        off = true
+        runBlocking { repeat(10) { open!!.readSensor(0x0C) } }
+        off = false
+        runBlocking { repeat(3) { open!!.readSensor(0x0C) } }
+        assertEquals(listOf("010C", "010C1", "010C1"), fake.commands.takeLast(3))
+    }
+
     @Test
     fun `a dropped link throws`() {
         val elm = connect(FakeAdapter { null })

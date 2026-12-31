@@ -1,6 +1,6 @@
 package com.obddash.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -53,7 +53,7 @@ fun ArcGauge(
     val target = (value ?: min).coerceIn(min, max)
     val animated by animateFloatAsState(
         targetValue = target,
-        animationSpec = tween(350, easing = FastOutSlowInEasing),
+        animationSpec = tween(200, easing = LinearOutSlowInEasing),
         label = "gauge",
     )
     val measurer = rememberTextMeasurer()

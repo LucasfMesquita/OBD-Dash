@@ -28,6 +28,10 @@ object ObdParser {
         return pid.decode(bytes)
     }
 
+    /** The first ECU's data bytes as text ("00 07 E5 00"), or null if there was no answer. */
+    fun hex(raw: String, pid: Int): String? =
+        dataBytes(raw, pid).firstOrNull()?.joinToString(" ") { "%02X".format(it) }
+
     /** Decodes a "supported PIDs" bitmask reply (0100, 0120, 0140…). */
     fun supported(raw: String, base: Int): Set<Int> {
         val result = mutableSetOf<Int>()

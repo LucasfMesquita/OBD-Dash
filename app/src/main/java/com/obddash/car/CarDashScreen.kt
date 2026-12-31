@@ -216,7 +216,7 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         target == null -> null
         current == null -> target
         kotlin.math.abs(target - current) < 0.5f -> target // settle, so the redraw loop can idle
-        else -> current + (target - current) * 0.25f
+        else -> current + (target - current) * 0.4f
     }
 
     /** What the action strip shows; the template is rebuilt only when this changes. */

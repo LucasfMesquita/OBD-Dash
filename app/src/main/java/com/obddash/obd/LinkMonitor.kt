@@ -33,7 +33,7 @@ data class LinkInfo(
     val rate: Float = 0f,
     val maxRate: Float = 0f,
     val averageRate: Float = 0f,
-    /** Average time the last few sensor requests took. */
+    /** Average time the car took to answer the last few sensor requests. */
     val responseMs: Int? = null,
     val commands: Int = 0,
     val errors: Int = 0,
@@ -93,8 +93,8 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
 
         val text = reply.orEmpty().split('\r', '\n').map { it.trim() }.filter { it.isNotEmpty() }
         val problem = reply == null || text.any { line -> PROBLEMS.any { it in line } } || text == listOf("?")
-        val sensor = command.length == 4 && command.startsWith("01")
-        if (sensor && reply != null) {
+        // Requests the car left unanswered only show how long the adapter waits before giving up.
+        if (command.startsWith("01") && !problem) {
             responseTimes.addLast(millis)
             if (responseTimes.size > 20) responseTimes.removeFirst()
         }
