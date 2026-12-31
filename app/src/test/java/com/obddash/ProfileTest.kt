@@ -51,6 +51,7 @@ class ProfileTest {
             driverName = "Ada", nickname = "Rocket", make = "Toyota", model = "Corolla", year = "2018",
             plate = "AB12 CDE", vin = "JTDBR32E0J0123456", fuel = FuelType.LPG, engineLitres = "1.8",
             tankLitres = "50", redline = "6800", fuelPrice = "4.2", fuelPriceUnit = "gal", currency = "£",
+            ethanolPercent = "40", fuelCorrection = "1.08", lastFillMs = 1798700000000,
         )
         assertEquals(p, Profile.fromJson(p.toJson()))
         assertTrue(Profile().isEmpty)

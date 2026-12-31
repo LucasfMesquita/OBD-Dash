@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.util.Calendar
 
 /**
- * Fuel properties used to turn MAF air flow into fuel used:
+ * Fuel properties used to turn air flow into fuel used (see [FuelEstimate]):
  * fuel grams = air grams / [afr]; litres = grams / [densityGPerL].
  */
 enum class FuelType(val label: String, val afr: Double, val densityGPerL: Double) {
@@ -13,6 +13,8 @@ enum class FuelType(val label: String, val afr: Double, val densityGPerL: Double
     DIESEL("Diesel", 14.5, 832.0),
     HYBRID("Hybrid", 14.7, 745.0),
     LPG("LPG", 15.5, 540.0),
+    /** Brazilian petrol, ethanol or any mix; these are the values with no ethanol added. */
+    FLEX("Flex", FuelBlend.PETROL_E30.afr, FuelBlend.PETROL_E30.densityGPerL),
 }
 
 /** Driver + car details. Numbers are kept as text so the form can hold half-typed values. */
@@ -34,6 +36,12 @@ data class Profile(
     val fuelPriceUnit: String = "L",
     /** Shown before costs, e.g. "$" or "Rs". Blank uses the phone's currency. */
     val currency: String = "",
+    /** Flex cars: how much of the tank is pump ethanol, in %. Blank means only petrol. */
+    val ethanolPercent: String = "",
+    /** Multiplies the fuel estimate to match the pump. Blank means 1. */
+    val fuelCorrection: String = "",
+    /** When the tank was last filled to the top, in epoch milliseconds; 0 if never. */
+    val lastFillMs: Long = 0,
 ) {
     /** "Corolla", or "Toyota Corolla" when there's no nickname; empty if nothing is set. */
     val carTitle: String
@@ -55,6 +63,15 @@ data class Profile(
     val isEmpty: Boolean get() = this == Profile()
 
     val tankLitresValue: Float? get() = tankLitres.toFloatOrNull()?.takeIf { it > 0 }
+
+    val engineLitresValue: Double? get() = engineLitres.toDoubleOrNull()?.takeIf { it > 0 }
+
+    val ethanolShare: Double get() = (ethanolPercent.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0) / 100
+
+    val fuelCorrectionValue: Double get() = fuelCorrection.toDoubleOrNull()?.takeIf { it in 0.2..5.0 } ?: 1.0
+
+    val fuelBlend: FuelBlend
+        get() = if (fuel == FuelType.FLEX) FuelBlend.flex(ethanolShare) else FuelBlend(fuel.afr, fuel.densityGPerL)
 
     /** Fuel price per litre, or null if none is set. */
     val pricePerLiter: Double?
@@ -80,6 +97,7 @@ data class Profile(
         .put("year", year).put("plate", plate).put("vin", vin).put("fuel", fuel.name)
         .put("engineLitres", engineLitres).put("tankLitres", tankLitres).put("redline", redline)
         .put("fuelPrice", fuelPrice).put("fuelPriceUnit", fuelPriceUnit).put("currency", currency)
+        .put("ethanolPercent", ethanolPercent).put("fuelCorrection", fuelCorrection).put("lastFillMs", lastFillMs)
 
     companion object {
         fun fromJson(o: JSONObject) = Profile(
@@ -97,6 +115,9 @@ data class Profile(
             fuelPrice = o.optString("fuelPrice"),
             fuelPriceUnit = o.optString("fuelPriceUnit", "L"),
             currency = o.optString("currency"),
+            ethanolPercent = o.optString("ethanolPercent"),
+            fuelCorrection = o.optString("fuelCorrection"),
+            lastFillMs = o.optLong("lastFillMs"),
         )
     }
 }

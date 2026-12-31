@@ -38,6 +38,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,8 +57,11 @@ import com.obddash.ConnState
 import com.obddash.DEFAULT_CAR_TILES
 import com.obddash.FUEL_AVG_KEY
 import com.obddash.FUEL_INSTANT_KEY
-import com.obddash.MAF_TILE_KEYS
+import com.obddash.FUEL_TILE_KEYS
+import com.obddash.FillUp
+import com.obddash.FuelEstimate
 import com.obddash.FuelType
+import com.obddash.LITERS_PER_GALLON
 import com.obddash.MAX_CAR_TILES
 import com.obddash.Profile
 import com.obddash.UiState
@@ -72,6 +78,7 @@ fun ProfileScreen(
     onAppTheme: (AppTheme) -> Unit,
     onCarTiles: (List<String>) -> Unit,
     onReadVin: () -> Unit,
+    onFillUp: (FillUp) -> String,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
@@ -137,10 +144,33 @@ fun ProfileScreen(
                     Segment(f.label, selected = p.fuel == f, modifier = Modifier.weight(1f)) { onChange(p.copy(fuel = f)) }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (p.fuel == FuelType.FLEX) {
+                    Field(
+                        "Ethanol in tank (%)", p.ethanolPercent,
+                        { v -> onChange(p.copy(ethanolPercent = v.filter { it.isDigit() }.take(3))) }, Modifier.weight(1f),
+                        keyboardType = KeyboardType.Number, placeholder = "0",
+                    )
+                }
+                Field(
+                    "Correction", p.fuelCorrection, { onChange(p.copy(fuelCorrection = decimal(it))) }, Modifier.weight(1f),
+                    keyboardType = KeyboardType.Decimal, placeholder = "1.00",
+                )
+            }
             Text(
-                "Used for fuel-used and economy estimates on trips.",
+                "Used for fuel-used and economy estimates on trips. Cars without an air flow sensor also need the " +
+                    "engine size below." +
+                    if (p.fuel == FuelType.FLEX) " Flex assumes Brazilian fuels: 0% is pump petrol, 100% is pump ethanol." else "",
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
             )
+            FuelEstimate.reportedEthanol(s.values, p)?.let {
+                Text(
+                    "Your car reports %.0f%% ethanol in total, so that is used instead.".format(it),
+                    color = DashColors.Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+
+            FillUpCard(s, onFillUp)
 
             SectionLabel("Fuel price")
             // A price keeps the unit it was typed in; a blank one follows the current units.
@@ -181,7 +211,9 @@ fun ProfileScreen(
                 keyboardType = KeyboardType.Number, placeholder = "%.0f (default)".format(p.copy(redline = "").redlineRpm),
             )
             Text(
-                "Sets where the tachometer's red zone starts. Tank size adds litres remaining to the fuel tile.",
+                "Engine size is used to estimate fuel on cars without an air flow sensor. Tank size adds litres " +
+                    "remaining to the fuel tile and works out the mix after a fill-up. Redline sets where the " +
+                    "tachometer's red zone starts.",
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp),
             )
 
@@ -250,6 +282,7 @@ fun ProfileScreen(
 @Composable
 private fun CarTilesPicker(s: UiState, onCarTiles: (List<String>) -> Unit) {
     val chosen = s.carTiles
+    val p = s.profile
     val full = chosen.size >= MAX_CAR_TILES
     val rows = chosen + CAR_TILE_KEYS.filter { it !in chosen }
     Column(Modifier.fillMaxWidth().glass().padding(vertical = 4.dp)) {
@@ -257,8 +290,9 @@ private fun CarTilesPicker(s: UiState, onCarTiles: (List<String>) -> Unit) {
             val position = chosen.indexOf(key)
             val selected = position >= 0
             val enabled = selected || !full
-            val pid = if (key in MAF_TILE_KEYS) Pid.MAF else Pid.entries.firstOrNull { it.name == key }
-            val unsupported = s.conn == ConnState.Connected && pid != null && pid !in s.supported
+            val pid = Pid.entries.firstOrNull { it.name == key }
+            val available = if (key in FUEL_TILE_KEYS) FuelEstimate.possible(s.supported, p) else pid == null || pid in s.supported
+            val unsupported = s.conn == ConnState.Connected && !available
             if (i > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(DashColors.Border))
             Row(
                 Modifier
@@ -296,7 +330,11 @@ private fun CarTilesPicker(s: UiState, onCarTiles: (List<String>) -> Unit) {
                     )
                     if (unsupported) {
                         Text(
-                            if (key in MAF_TILE_KEYS) "Needs a MAF sensor, which this car doesn't report" else "Not reported by this car",
+                            when {
+                                key !in FUEL_TILE_KEYS -> "Not reported by this car"
+                                FuelEstimate.hasSpeedDensity(s.supported) && p.engineLitresValue == null -> "Enter the engine size above to estimate this"
+                                else -> "This car doesn't report enough to estimate this"
+                            },
                             color = DashColors.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -319,6 +357,59 @@ private fun CarTilesPicker(s: UiState, onCarTiles: (List<String>) -> Unit) {
         }
     }
 }
+
+/** Pump litres after filling to the top, to update the mix and correct the fuel estimate. */
+@Composable
+private fun FillUpCard(s: UiState, onFillUp: (FillUp) -> String) {
+    var petrol by rememberSaveable { mutableStateOf("") }
+    var ethanol by rememberSaveable { mutableStateOf("") }
+    var distance by rememberSaveable { mutableStateOf("") }
+    var message by rememberSaveable { mutableStateOf<String?>(null) }
+    val flex = s.profile.fuel == FuelType.FLEX
+    val volume = if (s.imperial) "gal" else "L"
+    val litresPerUnit = if (s.imperial) LITERS_PER_GALLON else 1.0
+    val kmPerUnit = if (s.imperial) KM_PER_MILE else 1.0
+
+    Column(Modifier.fillMaxWidth().glass().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Full tank", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Fill to the top each time. The app compares the pump with its own estimate and corrects it.",
+            color = DashColors.Muted, style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Field(
+                if (flex) "Petrol ($volume)" else "Fuel ($volume)", petrol, { petrol = decimal(it) }, Modifier.weight(1f),
+                keyboardType = KeyboardType.Decimal,
+            )
+            if (flex) {
+                Field(
+                    "Ethanol ($volume)", ethanol, { ethanol = decimal(it) }, Modifier.weight(1f),
+                    keyboardType = KeyboardType.Decimal,
+                )
+            }
+        }
+        Field(
+            if (s.imperial) "Miles since the last full tank" else "Km since the last full tank",
+            distance, { distance = decimal(it) }, keyboardType = KeyboardType.Decimal,
+        )
+        GhostButton("Save full tank", {
+            val fillUp = FillUp(
+                petrolLitres = (petrol.toDoubleOrNull() ?: 0.0) * litresPerUnit,
+                ethanolLitres = if (flex) (ethanol.toDoubleOrNull() ?: 0.0) * litresPerUnit else 0.0,
+                kmSinceLast = distance.toDoubleOrNull()?.times(kmPerUnit),
+            )
+            message = onFillUp(fillUp)
+            if (fillUp.litres > 0) {
+                petrol = ""
+                ethanol = ""
+                distance = ""
+            }
+        }, Modifier.fillMaxWidth())
+        message?.let { Text(it, color = DashColors.Accent, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+private const val KM_PER_MILE = 1.609344
 
 private fun carTileLabel(key: String): String = when (key) {
     VOLTAGE_KEY -> "Battery voltage"

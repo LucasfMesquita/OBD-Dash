@@ -59,8 +59,8 @@ const val VOLTAGE_KEY = "VOLTAGE"
 const val FUEL_AVG_KEY = "FUEL_AVG"
 /** History/tile key for instant fuel economy right now (stored in km/L). */
 const val FUEL_INSTANT_KEY = "FUEL_INSTANT"
-/** Tiles computed from the MAF fuel estimate, so they need a MAF sensor. */
-val MAF_TILE_KEYS = setOf(FUEL_AVG_KEY, FUEL_INSTANT_KEY)
+/** Tiles computed from the fuel estimate, so they need what [FuelEstimate.possible] asks for. */
+val FUEL_TILE_KEYS = setOf(FUEL_AVG_KEY, FUEL_INSTANT_KEY)
 /** Instant economy is capped here: coasting with little air flow would otherwise read in the hundreds. */
 const val INSTANT_KM_PER_L_MAX = 50.0
 
@@ -127,7 +127,7 @@ data class UiState(
     val trips: List<Trip> = emptyList(),
     val recordingTripId: Long? = null,
     val tripDistanceKm: Double = 0.0,
-    /** Fuel used so far this trip (MAF estimate); null without a trip or a MAF sensor. */
+    /** Fuel used so far this trip (see [FuelEstimate]); null without a trip or an estimate. */
     val tripFuelLiters: Double? = null,
     /** Recent samples keyed by Pid.name (or [VOLTAGE_KEY]); NaN marks a missing reading. */
     val history: Map<String, FloatArray> = emptyMap(),
@@ -140,16 +140,19 @@ data class UiState(
     val tripKmPerLiter: Double?
         get() = tripFuelLiters?.takeIf { it > 0 && tripDistanceKm >= 0.5 }?.let { tripDistanceKm / it }
 
+    /** Estimated fuel flow right now in L/h, the same estimate trips add up. */
+    val litersPerHour: Double?
+        get() = FuelEstimate.litersPerHour(values, rawValues[FuelEstimate.STATUS_PID], profile)
+
     /**
-     * Economy right now in km/L: speed divided by fuel flow (MAF → L/h, same estimate as trips).
-     * 0 when stopped; capped at [INSTANT_KM_PER_L_MAX]; null without speed or MAF readings.
+     * Economy right now in km/L: speed divided by fuel flow.
+     * 0 when stopped; capped at [INSTANT_KM_PER_L_MAX]; null without speed or a fuel estimate.
      */
     val instantKmPerLiter: Double?
         get() {
-            val maf = values[Pid.MAF] ?: return null
             val speed = values[Pid.SPEED] ?: return null
+            val litersPerHour = litersPerHour ?: return null
             if (speed < 1f) return 0.0
-            val litersPerHour = maf * 3600.0 / profile.fuel.afr / profile.fuel.densityGPerL
             if (litersPerHour <= 0.0) return INSTANT_KM_PER_L_MAX
             return (speed / litersPerHour).coerceAtMost(INSTANT_KM_PER_L_MAX)
         }
@@ -296,6 +299,14 @@ class ObdController(app: Application) {
     fun updateProfile(p: Profile) {
         profileStore.save(p)
         _state.update { it.copy(profile = p) }
+    }
+
+    /** Saves a full tank and returns what it changed, for the screen to show. */
+    fun recordFillUp(fillUp: FillUp): String {
+        val s = _state.value
+        val result = fillUp.apply(s.profile, s.trips, System.currentTimeMillis(), s.recordingTripId.takeIf { !s.demo })
+        updateProfile(result.profile)
+        return result.message
     }
 
     /** Re-reads the VIN from the car (button on the profile screen). */
@@ -593,7 +604,9 @@ class ObdController(app: Application) {
     ) {
         val r = recorder
         if (r != null && record) {
-            r.update(values, voltage)
+            val litersPerHour =
+                FuelEstimate.litersPerHour(values, raw[FuelEstimate.STATUS_PID], _state.value.profile)
+            r.update(values, voltage, litersPerHour)
             val now = SystemClock.elapsedRealtime()
             if (now - lastAutosave >= AUTOSAVE_MS) {
                 lastAutosave = now

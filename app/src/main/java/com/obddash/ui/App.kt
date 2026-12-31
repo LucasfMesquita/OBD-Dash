@@ -187,6 +187,7 @@ fun App(vm: ObdController = (LocalContext.current.applicationContext as ObdApp).
                 onAppTheme = vm::setAppTheme,
                 onCarTiles = vm::setCarTiles,
                 onReadVin = vm::readVinFromCar,
+                onFillUp = vm::recordFillUp,
                 onClose = { showProfile = false },
             )
             return@Box

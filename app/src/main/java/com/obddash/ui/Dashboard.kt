@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obddash.FUEL_AVG_KEY
 import com.obddash.FUEL_INSTANT_KEY
+import com.obddash.FuelEstimate
 import com.obddash.UiState
 import com.obddash.VOLTAGE_KEY
 import com.obddash.obd.Pid
@@ -279,9 +280,8 @@ internal fun buildTiles(s: UiState): List<TileData> {
                 (pid == Pid.FUEL_LEVEL && raw != null && raw < 12f),
         )
     }
-    // Instant economy and trip average, from the same MAF fuel estimate as the Trips tab,
-    // so only with a MAF sensor.
-    if (Pid.MAF in s.supported) {
+    // Instant economy and trip average, from the same fuel estimate as the Trips tab.
+    if (FuelEstimate.possible(s.supported, s.profile)) {
         tiles += TileData(
             label = "Instant economy",
             value = s.instantKmPerLiter?.let { "%.1f".format(if (s.imperial) it * KM_PER_L_TO_MPG else it) } ?: "--",

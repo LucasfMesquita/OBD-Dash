@@ -20,12 +20,30 @@ class PollPlanTest {
     }
 
     @Test
-    fun `every sensor gets its turn and throttle goes ahead of the rest`() {
+    fun `without air flow the fuel estimate's sensors go ahead of the rest`() {
         val plan = PollPlan(pids, listOf(0x01, 0x03))
-        val counts = List(600) { plan.next()!! }.groupingBy { it }.eachCount()
+        val counts = List(630) { plan.next()!! }.groupingBy { it }.eachCount()
         assertEquals(pids.map { it.code }.toSet() + setOf(0x01, 0x03), counts.keys)
-        assertEquals(80, counts[Pid.THROTTLE.code])
-        assertEquals(16, counts[Pid.COOLANT.code])
+        for (code in listOf(Pid.THROTTLE.code, Pid.MAP.code, 0x03)) assertEquals(40, counts[code])
+        assertEquals(15, counts[Pid.COOLANT.code])
+    }
+
+    @Test
+    fun `with air flow throttle and air flow go ahead of the rest`() {
+        val plan = PollPlan(pids + Pid.MAF, listOf(0x01, 0x03))
+        val counts = List(600) { plan.next()!! }.groupingBy { it }.eachCount()
+        assertEquals((pids + Pid.MAF).map { it.code }.toSet() + setOf(0x01, 0x03), counts.keys)
+        for (code in listOf(Pid.THROTTLE.code, Pid.MAF.code)) assertEquals(40, counts[code])
+        assertEquals(16, counts[Pid.MAP.code])
+    }
+
+    @Test
+    fun `fuel rate replaces the readings it makes unnecessary`() {
+        val plan = PollPlan(pids + Pid.FUEL_RATE + Pid.COMMANDED_LAMBDA, listOf(0x01, 0x03))
+        val counts = List(600) { plan.next()!! }.groupingBy { it }.eachCount()
+        assertEquals((pids + Pid.FUEL_RATE + Pid.COMMANDED_LAMBDA).map { it.code }.toSet() + setOf(0x01, 0x03), counts.keys)
+        for (code in listOf(Pid.THROTTLE.code, Pid.FUEL_RATE.code)) assertEquals(40, counts[code])
+        assertTrue(counts[0x03]!! < 10 && counts[Pid.COMMANDED_LAMBDA.code]!! < 10)
     }
 
     @Test

@@ -221,7 +221,7 @@ private fun Summary(trip: Trip, log: TripLog?, profile: Profile, imperial: Boole
             )
         }
         Text(
-            "*estimated from air flow, assuming ${trip.fuelLabel.lowercase()}" + when {
+            "*estimated, assuming ${trip.fuelLabel.lowercase()}" + when {
                 trip.fuelLiters == null -> ""
                 trip.pricePerLiter != null -> ", at the fuel price set when it was recorded"
                 profile.pricePerLiter != null -> ", at your current fuel price"
@@ -332,8 +332,10 @@ private fun buildSeries(trip: Trip, log: TripLog, imperial: Boolean, events: Lis
     val temp: (Float) -> Float = if (imperial) { c -> c * 9f / 5f + 32f } else { c -> c }
     val tu = if (imperial) "°F" else "°C"
     val fuel = FuelType.entries.firstOrNull { it.label == trip.fuelLabel } ?: FuelType.PETROL
-    // g/s air → L/h fuel (or gal/h)
-    val perHour = 3600.0 / fuel.afr / fuel.densityGPerL * (if (imperial) 0.264172 else 1.0)
+    val volume = if (imperial) 0.264172 else 1.0
+    // Older logs only have the air flow (g/s).
+    val fuelRate = if (log.fuelRate.any { !it.isNaN() }) map(log.fuelRate) { (it * volume).toFloat() }
+        else map(log.maf) { (it * 3600.0 / fuel.afr / fuel.densityGPerL * volume).toFloat() }
 
     return listOf(
         Series("Speed", if (imperial) "mph" else "km/h", DashColors.Accent, 0, 20f,
@@ -343,8 +345,7 @@ private fun buildSeries(trip: Trip, log: TripLog, imperial: Boolean, events: Lis
             events = events.filter { it.kind == DrivingEvent.Kind.HIGH_RPM }),
         Series("Throttle", "%", DashColors.Green, 0, 20f, log.throttle),
         Series("Engine load", "%", DashColors.Amber, 0, 20f, log.load),
-        Series("Fuel rate*", if (imperial) "gal/h" else "L/h", DashColors.Red, 1, 2f,
-            map(log.maf) { (it * perHour).toFloat() }),
+        Series("Fuel rate*", if (imperial) "gal/h" else "L/h", DashColors.Red, 1, 2f, fuelRate),
         Series("Coolant temp", tu, DashColors.Red, 0, 10f, map(log.coolant, temp), fromZero = false),
         Series("Intake air temp", tu, DashColors.Amber, 0, 10f, map(log.intake, temp), fromZero = false),
         Series("Fuel level", "%", DashColors.Green, 0, 10f, log.fuelLevel, fromZero = false),

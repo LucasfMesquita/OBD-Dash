@@ -60,13 +60,13 @@ The tiles shown here were picked under **Profile → Android Auto tiles**, with 
 - Finds the car's protocol automatically and remembers it. If the automatic search fails, it restarts the adapter and tries each protocol in turn, including the slow K-line ones (ISO 9141-2 and KWP2000) used by many older cars
 - **Adapter** tab: shows the state of the Bluetooth link, the adapter and the car, the protocol, read speed and response time, with a live terminal of the commands and replies and a protocol selector (see [If it doesn't connect](#if-it-doesnt-connect))
 - Large animated arc gauges for **RPM** (red zone from 6500) and **Speed**
-- Tiles for battery voltage, throttle, engine load, coolant, intake air, manifold pressure, MAF, timing advance and fuel level, each with a range bar and warning colours, plus **instant fuel economy** and a live **trip fuel average** (km/L or mpg, estimated from the MAF sensor; the average appears after the first 0.5 km)
+- Tiles for battery voltage, throttle, engine load, coolant, intake air, manifold pressure, MAF, timing advance and fuel level, each with a range bar and warning colours, plus **instant fuel economy** and a live **trip fuel average** (km/L or mpg, see [Fuel estimate](#fuel-estimate); the average appears after the first 0.5 km)
 - Asks the car which PIDs it supports and hides the tiles it doesn't support
 - Switches between km/h and °C or mph and °F (the choice is saved)
 - Reconnects automatically to the last adapter you used
 - **Trouble codes** tab: shows whether the check-engine light is on, lists stored (mode 03) and pending (mode 07) codes with descriptions, and can clear codes (mode 04) after asking you to confirm
 - **Emissions readiness** on the Trouble codes tab: shows which of the car's emissions self-tests (catalyst, evap, O2 sensors, EGR and so on, or the diesel set) have finished since codes were last cleared, so you can tell whether the car is ready for an inspection. Also shown on the car screen's Codes list
-- **Trips** tab: a trip is recorded automatically each time you connect, and ends when you disconnect or the car stops answering for more than 30 seconds (ignition off); if the car answers again, a new trip starts. Each has distance, duration, average and max speed, max RPM, and fuel used and economy estimated from the MAF sensor. Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
+- **Trips** tab: a trip is recorded automatically each time you connect, and ends when you disconnect or the car stops answering for more than 30 seconds (ignition off); if the car answers again, a new trip starts. Each has distance, duration, average and max speed, max RPM, and estimated fuel used and economy (see [Fuel estimate](#fuel-estimate)). Tap a trip for its detail page: extra stats (idle time, average RPM, max coolant, fuel level), a time-by-speed breakdown, and full-trip graphs of speed, RPM, throttle, load, fuel rate, temperatures, fuel level and battery that you can drag across to read every value at one moment. Each trip keeps a once-a-second CSV log (including GPS position) you can export through the share sheet. The current trip is saved every 30 s so a crash doesn't lose it
 - **Trip map:** with location allowed, each trip's route is recorded from the phone's GPS and drawn on an OpenStreetMap map on the trip's page, coloured by speed, with the graph cursor shown on the map. Optional: without location access, trips record as before
 - **Driving score:** each trip gets a 0–100 score. Hard braking and hard acceleration cost the most and are marked on the speed graph; time above 75% of the redline and idling beyond 20% of the trip cost a little. Older trips are scored from their logs
 - **Trip history:** totals for this week, month, year or all time (trips, distance, driving time, fuel, cost, economy, average score, longest trip), with a distance chart, and arrows to step back through earlier weeks, months and years. Demo trips aren't counted
@@ -142,11 +142,21 @@ Before the first drive, open the phone app once and connect to your adapter. Aft
 
 The phone app and the car share a single connection (`ObdController`, owned by `ObdApp`).
 
+## Fuel estimate
+If the car reports its fuel rate (PID 5E), the app uses it. Most cars don't, so the app works it out from the air the engine takes in:
+- **With a MAF sensor**, the air flow is measured.
+- **Without one**, it's calculated from manifold pressure, intake air temperature, RPM and the engine size, which you need to enter under **Profile → Engine & tank**. If the car reports that it cut the fuel while slowing down in gear, that counts as zero.
+
+The fuel then follows from the fuel type. **Flex** is for Brazilian petrol (30% ethanol), ethanol or a mix; the share of ethanol in the tank comes from the car (PID 52) or, if it isn't reported, from **Profile → Fuel**. If the car reports the mixture it aims for (PID 44), that is taken into account too.
+
+To correct the estimate, fill the tank to the top and enter the litres under **Profile → Full tank**. From the second full tank on, with the distance since the last one, the app compares the pump with its own figures and adjusts the correction. For flex cars it also works out the new mix (enter the tank size).
+
 ## Project layout
 ```
 app/src/main/java/com/obddash/
   MainActivity.kt        entry point (keeps the screen on)
   ObdApp.kt              Application; owns the shared ObdController
+  FuelEstimate.kt        fuel flow from the engine's air, and correction from full tanks
   ObdController.kt       connection lifecycle, polling loop, demo simulator, codes, trips
   car/                   Android Auto: service, gauge screen (Canvas renderer), codes list
   obd/Elm327.kt          ELM327 command I/O, init sequence and protocol search
@@ -175,6 +185,7 @@ app/src/main/java/com/obddash/
 
 app/src/test/java/com/obddash/
   ProfileTest.kt         car profile (redline, fuel price, saving) and VIN decoding
+  FuelEstimateTest.kt    fuel flow, fuel mixes and full-tank correction
   obd/                   connection and protocol search, link monitor, OBD reply, trouble-code and readiness parsers
   trips/                 driving score and trip storage
 
@@ -184,7 +195,7 @@ app/src/test/java/com/obddash/
 To add a new reading, add an entry to `Pid` with its mode-01 code, range and decode formula. It appears as a tile automatically.
 
 ## Limitations
-- Fuel figures are estimates. They assume petrol (air-fuel ratio 14.7) and are blank on cars without a MAF sensor. Diesel figures will be wrong.
+- Fuel figures are estimates (see [Fuel estimate](#fuel-estimate)). Diesel figures will be wrong unless the car reports its fuel rate, and stay blank without that or a MAF sensor. At full throttle the estimate runs low on cars that don't report their mixture, because the engine burns extra fuel.
 - If the Bluetooth connection drops in the middle of a drive, the trip is split into two.
 - Code descriptions cover common generic codes. Manufacturer-specific codes only show their category.
 - Adapters that only support BLE (some Vgate iCar Pro BLE or OBDLink CX models) need a separate BLE transport. Classic and "dual mode" adapters work.

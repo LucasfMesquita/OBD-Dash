@@ -18,7 +18,7 @@ data class Trip(
     val movingSeconds: Long,
     val maxSpeedKmh: Float,
     val maxRpm: Float,
-    /** Estimated from MAF using the profile's fuel type; null if the car has no MAF sensor. */
+    /** Estimated from the engine's air flow (see FuelEstimate); null if the car doesn't report enough. */
     val fuelLiters: Double?,
     val demo: Boolean,
     /** Fuel type the estimate assumed, e.g. "Petrol". */
@@ -120,6 +120,8 @@ class TripLog(
     /** GPS route; NaN where there was no fix (and throughout for trips logged before routes were recorded). */
     val lat: DoubleArray,
     val lon: DoubleArray,
+    /** Estimated fuel flow in L/h; NaN throughout for trips logged before it was recorded. */
+    val fuelRate: FloatArray,
 ) {
     val size: Int get() = elapsed.size
 
@@ -132,6 +134,7 @@ class TripLog(
             val cols = List(10) { ArrayList<Float>() }
             val lat = ArrayList<Double>()
             val lon = ArrayList<Double>()
+            val fuelRate = ArrayList<Float>()
             file.bufferedReader().useLines { lines ->
                 lines.drop(1).forEach { line ->
                     val parts = line.split(',')
@@ -142,11 +145,15 @@ class TripLog(
                     // lat/lon columns were added in v1.4; older logs stop at battery_v.
                     lat.add(parts.getOrNull(11)?.toDoubleOrNull() ?: Double.NaN)
                     lon.add(parts.getOrNull(12)?.toDoubleOrNull() ?: Double.NaN)
+                    fuelRate.add(parts.getOrNull(14)?.toFloatOrNull() ?: Float.NaN)
                 }
             }
             if (cols[0].size < 2) return null
             val a = cols.map { it.toFloatArray() }
-            TripLog(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], lat.toDoubleArray(), lon.toDoubleArray())
+            TripLog(
+                a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9],
+                lat.toDoubleArray(), lon.toDoubleArray(), fuelRate.toFloatArray(),
+            )
         }.getOrNull()
     }
 }
@@ -168,8 +175,9 @@ class TripRecorder(
     private var movingMs = 0L
     private var maxSpeed = 0f
     private var maxRpm = 0f
-    private var fuelGrams = 0.0
-    private var sawMaf = false
+    /** Estimated fuel used so far; null until the car has reported enough for an estimate. */
+    var fuelLiters: Double? = null
+        private set
     private var lastUpdate = 0L
     /** Wall-clock time of the last reading, so a trip ends when data stopped, not when we gave up reconnecting. */
     private var lastDataWallMs = 0L
@@ -179,20 +187,18 @@ class TripRecorder(
 
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val writer = store.csvFile(id).bufferedWriter().apply {
-        write("time,elapsed_s,speed_kmh,rpm,throttle_pct,load_pct,coolant_c,intake_c,maf_gs,fuel_level_pct,battery_v,lat,lon\n")
+        write("time,elapsed_s,speed_kmh,rpm,throttle_pct,load_pct,coolant_c,intake_c,maf_gs,fuel_level_pct,battery_v,lat,lon,map_kpa,fuel_lph\n")
     }
 
-    fun update(values: Map<Pid, Float>, voltage: Float?) {
+    /** [litersPerHour] is the estimated fuel flow, or null if it isn't known. */
+    fun update(values: Map<Pid, Float>, voltage: Float?, litersPerHour: Double?) {
         val now = SystemClock.elapsedRealtime()
         val speed = values[Pid.SPEED] ?: 0f
         if (lastUpdate != 0L) {
             val dtMs = (now - lastUpdate).coerceAtMost(5000) // don't integrate across stalls
             distanceKm += speed * dtMs / 3_600_000.0
             if (speed > 1f) movingMs += dtMs
-            values[Pid.MAF]?.let {
-                fuelGrams += it * dtMs / 1000.0 / fuel.afr
-                sawMaf = true
-            }
+            litersPerHour?.let { fuelLiters = (fuelLiters ?: 0.0) + it * dtMs / 3_600_000.0 }
         }
         lastUpdate = now
         if (values.isNotEmpty()) lastDataWallMs = System.currentTimeMillis()
@@ -213,6 +219,7 @@ class TripRecorder(
                 voltage?.let { "%.2f".format(Locale.US, it) } ?: "",
                 fix?.let { "%.6f".format(Locale.US, it.lat) } ?: "",
                 fix?.let { "%.6f".format(Locale.US, it.lon) } ?: "",
+                f(Pid.MAP), litersPerHour?.let { "%.2f".format(Locale.US, it) } ?: "",
             ).joinToString(",")
             runCatching {
                 writer.write(row)
@@ -221,9 +228,6 @@ class TripRecorder(
             }
         }
     }
-
-    /** Fuel used so far, estimated from MAF; null if the car hasn't reported MAF. */
-    val fuelLiters: Double? get() = if (sawMaf) fuelGrams / fuel.densityGPerL else null
 
     fun snapshot() = Trip(
         id = id,
