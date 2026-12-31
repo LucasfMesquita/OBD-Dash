@@ -121,14 +121,14 @@ data class FillUp(val petrolLitres: Double, val ethanolLitres: Double, val kmSin
      * to the new tank.
      */
     fun apply(profile: Profile, trips: List<Trip>, nowMs: Long, recordingId: Long?): Result {
-        if (litres <= 0) return Result(profile, "Enter the litres you put in.")
+        if (litres <= 0) return Result(profile, tr("Enter the litres you put in."))
         val filled = profile.copy(
             ethanolPercent = if (profile.fuel == FuelType.FLEX) format(newEthanolShare(profile) * 100, 0) else profile.ethanolPercent,
             lastFillMs = recordingId?.minus(1) ?: nowMs,
         )
-        val mix = if (profile.fuel == FuelType.FLEX) " The tank now has ${filled.ethanolPercent}% ethanol." else ""
+        val saved = tr("Saved.") + if (profile.fuel == FuelType.FLEX) tr(" The tank now has %s%% ethanol.", filled.ethanolPercent) else ""
         if (profile.lastFillMs == 0L) {
-            return Result(filled, "Saved.$mix The next full tank will correct the estimate.")
+            return Result(filled, saved + tr(" The next full tank will correct the estimate."))
         }
 
         val since = trips.filter {
@@ -137,17 +137,17 @@ data class FillUp(val petrolLitres: Double, val ethanolLitres: Double, val kmSin
         val appKm = since.sumOf { it.distanceKm }
         val appLitres = since.sumOf { it.fuelLiters ?: 0.0 }
         if (kmSinceLast == null || kmSinceLast <= 0) {
-            return Result(filled, "Saved.$mix Without the distance, the correction stays the same.")
+            return Result(filled, saved + tr(" Without the distance, the correction stays the same."))
         }
         if (appKm < MIN_APP_KM) {
-            return Result(filled, "Saved.$mix Too little driving was recorded to correct the estimate.")
+            return Result(filled, saved + tr(" Too little driving was recorded to correct the estimate."))
         }
         val ratio = (litres / kmSinceLast) / (appLitres / appKm)
         if (ratio !in PLAUSIBLE) {
-            return Result(filled, "Saved.$mix The litres and distance don't fit the recorded trips, so the correction stays the same.")
+            return Result(filled, saved + tr(" The litres and distance don't fit the recorded trips, so the correction stays the same."))
         }
         val correction = format(profile.fuelCorrectionValue * ratio, 2)
-        return Result(filled.copy(fuelCorrection = correction), "Saved.$mix Correction is now $correction.")
+        return Result(filled.copy(fuelCorrection = correction), saved + tr(" Correction is now %s.", correction))
     }
 
     private fun newEthanolShare(profile: Profile): Double {

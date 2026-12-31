@@ -1,5 +1,7 @@
 package com.obddash.ui
 
+import com.obddash.inPortuguese
+import com.obddash.tr
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -146,12 +148,12 @@ fun TripDetailScreen(
                 result == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = DashColors.Accent)
                 }
-                else -> DashCard { Text("This trip's data log is missing or empty, so there's nothing to graph.") }
+                else -> DashCard { Text(tr("This trip's data log is missing or empty, so there's nothing to graph.")) }
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GhostButton("Export CSV", onShare, Modifier.weight(1f))
-                if (!recording) GhostButton("Delete", onDelete, Modifier.weight(1f), color = DashColors.Red)
+                GhostButton(tr("Export CSV"), onShare, Modifier.weight(1f))
+                if (!recording) GhostButton(tr("Delete"), onDelete, Modifier.weight(1f), color = DashColors.Red)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -164,19 +166,19 @@ private fun Header(trip: Trip, recording: Boolean, onBack: () -> Unit) {
     val tf = DateFormat.getTimeInstance(DateFormat.SHORT)
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to trips", tint = DashColors.Text)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Back to trips"), tint = DashColors.Text)
         }
         Column(Modifier.weight(1f)) {
             Text(df.format(Date(trip.id)), style = MaterialTheme.typography.titleMedium)
             Text(
-                "${tf.format(Date(trip.id))} – ${if (recording) "now" else tf.format(Date(trip.endMs))} · ${Fmt.duration(trip.durationSeconds)}",
+                "${tf.format(Date(trip.id))} – ${if (recording) tr("now") else tf.format(Date(trip.endMs))} · ${Fmt.duration(trip.durationSeconds)}",
                 color = DashColors.Muted,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         when {
-            recording -> Pill("Recording", DashColors.Red)
-            trip.demo -> Pill("Demo", DashColors.Muted)
+            recording -> Pill(tr("Recording"), DashColors.Red)
+            trip.demo -> Pill(tr("Demo"), DashColors.Muted)
         }
     }
 }
@@ -193,39 +195,39 @@ private fun Summary(trip: Trip, log: TripLog?, profile: Profile, imperial: Boole
 
     DashCard(accent = if (recording) DashColors.Red else null) {
         Row {
-            Stat("Distance", Fmt.distance(distance, imperial), Modifier.weight(1f))
-            Stat("Moving", Fmt.duration(trip.movingSeconds), Modifier.weight(1f))
-            Stat("Idle", Fmt.duration(idleSeconds), Modifier.weight(1f))
+            Stat(tr("Distance"), Fmt.distance(distance, imperial), Modifier.weight(1f))
+            Stat(tr("Moving"), Fmt.duration(trip.movingSeconds), Modifier.weight(1f))
+            Stat(tr("Idle"), Fmt.duration(idleSeconds), Modifier.weight(1f))
         }
         Row {
-            Stat("Avg speed", Fmt.speed(trip.avgSpeedKmh, imperial), Modifier.weight(1f))
-            Stat("Max speed", Fmt.speed(trip.maxSpeedKmh.toDouble(), imperial), Modifier.weight(1f))
-            Stat("Max RPM", "%.0f".format(trip.maxRpm), Modifier.weight(1f))
+            Stat(tr("Avg speed"), Fmt.speed(trip.avgSpeedKmh, imperial), Modifier.weight(1f))
+            Stat(tr("Max speed"), Fmt.speed(trip.maxSpeedKmh.toDouble(), imperial), Modifier.weight(1f))
+            Stat(tr("Max RPM"), "%.0f".format(trip.maxRpm), Modifier.weight(1f))
         }
         Row {
-            Stat("Fuel used*", Fmt.fuel(trip.fuelLiters, imperial), Modifier.weight(1f))
-            Stat("Economy*", Fmt.economy(trip.litersPer100Km, imperial), Modifier.weight(1f))
-            Stat("Fuel cost*", Fmt.money(cost, profile.currencySymbol), Modifier.weight(1f))
+            Stat(tr("Fuel used*"), Fmt.fuel(trip.fuelLiters, imperial), Modifier.weight(1f))
+            Stat(tr("Economy*"), Fmt.economy(trip.litersPer100Km, imperial), Modifier.weight(1f))
+            Stat(tr("Fuel cost*"), Fmt.money(cost, profile.currencySymbol), Modifier.weight(1f))
         }
         Row {
-            Stat("Avg RPM", avgRpm?.let { "%.0f".format(it) } ?: "--", Modifier.weight(1f))
+            Stat(tr("Avg RPM"), avgRpm?.let { "%.0f".format(it) } ?: "--", Modifier.weight(1f))
             Stat(
-                "Max coolant",
+                tr("Max coolant"),
                 maxCoolant?.let { if (imperial) "%.0f °F".format(it * 9 / 5 + 32) else "%.0f °C".format(it) } ?: "--",
                 Modifier.weight(1f),
             )
             Stat(
-                "Fuel level",
+                tr("Fuel level"),
                 if (fuelStart != null && fuelEnd != null) "%.0f → %.0f%%".format(fuelStart, fuelEnd) else "--",
                 Modifier.weight(1f),
             )
         }
         Text(
-            "*estimated, assuming ${trip.fuelLabel.lowercase()}" + when {
+            tr("*estimated, assuming %s", tr(trip.fuelLabel).lowercase()) + when {
                 trip.fuelLiters == null -> ""
-                trip.pricePerLiter != null -> ", at the fuel price set when it was recorded"
-                profile.pricePerLiter != null -> ", at your current fuel price"
-                else -> ". Set a fuel price in Profile to see the cost"
+                trip.pricePerLiter != null -> tr(", at the fuel price set when it was recorded")
+                profile.pricePerLiter != null -> tr(", at your current fuel price")
+                else -> tr(". Set a fuel price in Profile to see the cost")
             },
             color = DashColors.Muted,
             style = MaterialTheme.typography.labelSmall,
@@ -242,11 +244,11 @@ private fun SpeedBreakdown(log: TripLog, imperial: Boolean) {
     val total = counts.sum()
     if (total == 0) return
     val u = if (imperial) "mph" else "km/h"
-    val labels = listOf("Stopped", "Under ${bands[0].toInt()}", "${bands[0].toInt()}–${bands[1].toInt()}", "${bands[1].toInt()}+ $u")
+    val labels = listOf(tr("Stopped"), tr("Under %d", bands[0].toInt()), "${bands[0].toInt()}–${bands[1].toInt()}", "${bands[1].toInt()}+ $u")
     val colors = SPEED_BAND_COLORS
 
     DashCard {
-        Text("TIME BY SPEED", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
+        Text(tr("TIME BY SPEED"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
         Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(DashColors.Track)) {
             counts.forEachIndexed { i, c ->
                 if (c > 0) Box(Modifier.weight(c.toFloat()).height(14.dp).background(colors[i]))
@@ -273,25 +275,25 @@ private fun SpeedBreakdown(log: TripLog, imperial: Boolean) {
 
 @Composable
 private fun Charts(trip: Trip, log: TripLog, imperial: Boolean, events: List<DrivingEvent>, scrub: Int?, onScrub: (Int?) -> Unit) {
-    val series = remember(log, imperial, events) { buildSeries(trip, log, imperial, events) }
+    val series = remember(log, imperial, events, inPortuguese) { buildSeries(trip, log, imperial, events) }
     val duration = log.elapsed.last().coerceAtLeast(1f)
 
-    SectionLabel("Graphs", trailing = {
+    SectionLabel(tr("Graphs"), trailing = {
         if (scrub != null) {
             Row(
                 Modifier.clip(RoundedCornerShape(50)).clickable { onScrub(null) }.padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "at ${clock(log.elapsed[scrub])}",
+                    tr("at %s", clock(log.elapsed[scrub])),
                     color = DashColors.Accent,
                     style = MaterialTheme.typography.labelSmall,
                 )
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.Default.Close, contentDescription = "Clear marker", tint = DashColors.Muted, modifier = Modifier.size(14.dp))
+                Icon(Icons.Default.Close, contentDescription = tr("Clear marker"), tint = DashColors.Muted, modifier = Modifier.size(14.dp))
             }
         } else {
-            Text("Drag a graph to inspect", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
+            Text(tr("Drag a graph to inspect"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
         }
     })
 
@@ -311,7 +313,7 @@ private fun Charts(trip: Trip, log: TripLog, imperial: Boolean, events: List<Dri
                     Text(" ${s.unit}", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
                 } else {
                     Text(
-                        "avg ${fmt(s.avg, s.decimals)} · max ${fmt(s.max, s.decimals)} ${s.unit}",
+                        tr("avg %s · max %s %s", fmt(s.avg, s.decimals), fmt(s.max, s.decimals), s.unit),
                         color = DashColors.Muted,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -338,18 +340,18 @@ private fun buildSeries(trip: Trip, log: TripLog, imperial: Boolean, events: Lis
         else map(log.maf) { (it * 3600.0 / fuel.afr / fuel.densityGPerL * volume).toFloat() }
 
     return listOf(
-        Series("Speed", if (imperial) "mph" else "km/h", DashColors.Accent, 0, 20f,
+        Series(tr("Speed"), if (imperial) "mph" else "km/h", DashColors.Accent, 0, 20f,
             if (imperial) map(log.speed) { it * KM_TO_MI } else log.speed,
             events = events.filter { it.kind != DrivingEvent.Kind.HIGH_RPM }),
-        Series("Engine RPM", "rpm", DashColors.Accent2, 0, 1000f, log.rpm,
+        Series(tr("Engine RPM"), "rpm", DashColors.Accent2, 0, 1000f, log.rpm,
             events = events.filter { it.kind == DrivingEvent.Kind.HIGH_RPM }),
-        Series("Throttle", "%", DashColors.Green, 0, 20f, log.throttle),
-        Series("Engine load", "%", DashColors.Amber, 0, 20f, log.load),
-        Series("Fuel rate*", if (imperial) "gal/h" else "L/h", DashColors.Red, 1, 2f, fuelRate),
-        Series("Coolant temp", tu, DashColors.Red, 0, 10f, map(log.coolant, temp), fromZero = false),
-        Series("Intake air temp", tu, DashColors.Amber, 0, 10f, map(log.intake, temp), fromZero = false),
-        Series("Fuel level", "%", DashColors.Green, 0, 10f, log.fuelLevel, fromZero = false),
-        Series("Battery", "V", DashColors.Accent, 2, 1f, log.battery, fromZero = false),
+        Series(tr("Throttle"), "%", DashColors.Green, 0, 20f, log.throttle),
+        Series(tr("Engine load"), "%", DashColors.Amber, 0, 20f, log.load),
+        Series(tr("Fuel rate*"), if (imperial) "gal/h" else "L/h", DashColors.Red, 1, 2f, fuelRate),
+        Series(tr("Coolant temp"), tu, DashColors.Red, 0, 10f, map(log.coolant, temp), fromZero = false),
+        Series(tr("Intake air temp"), tu, DashColors.Amber, 0, 10f, map(log.intake, temp), fromZero = false),
+        Series(tr("Fuel level"), "%", DashColors.Green, 0, 10f, log.fuelLevel, fromZero = false),
+        Series(tr("Battery"), "V", DashColors.Accent, 2, 1f, log.battery, fromZero = false),
     ).filter { it.hasData }
 }
 
@@ -514,11 +516,11 @@ private fun scoreColor(score: Int) = when {
 private fun RouteCard(log: TripLog, imperial: Boolean, scrub: Int?) {
     DashCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("ROUTE", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+            Text(tr("ROUTE"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
             if (log.hasRoute) {
-                Legend(DashColors.Green, "Start")
+                Legend(DashColors.Green, tr("Start"))
                 Spacer(Modifier.width(10.dp))
-                Legend(DashColors.Red, "End")
+                Legend(DashColors.Red, tr("End"))
             }
         }
         if (log.hasRoute) {
@@ -527,13 +529,13 @@ private fun RouteCard(log: TripLog, imperial: Boolean, scrub: Int?) {
                 Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(14.dp)),
             )
             Text(
-                "Coloured by speed, as in Time by speed below. Map © OpenStreetMap contributors",
+                tr("Coloured by speed, as in Time by speed below. Map © OpenStreetMap contributors"),
                 color = DashColors.Muted, style = MaterialTheme.typography.labelSmall,
             )
         } else {
             Text(
-                "No route was recorded for this trip. Allow location access for OBD Dash and new trips " +
-                    "will be drawn on a map.",
+                tr("No route was recorded for this trip. Allow location access for OBD Dash and new trips " +
+                    "will be drawn on a map."),
                 color = DashColors.Muted, style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -554,7 +556,7 @@ private fun Legend(color: Color, label: String) {
 private fun ScoreCard(score: DrivingScore, redlineRpm: Float) {
     val color = scoreColor(score.score)
     DashCard {
-        Text("DRIVING SCORE", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
+        Text(tr("DRIVING SCORE"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -566,20 +568,20 @@ private fun ScoreCard(score: DrivingScore, redlineRpm: Float) {
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${score.score}", fontSize = 28.sp, fontFamily = DashFonts.Display, fontWeight = FontWeight.Bold)
-                    Text(score.rating.uppercase(), color = color, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                    Text(tr(score.rating).uppercase(), color = color, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                 }
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ScoreRow(DashColors.Red, "Hard braking", "${score.hardBrakes}")
-                ScoreRow(DashColors.Amber, "Hard acceleration", "${score.hardAccels}")
-                ScoreRow(DashColors.Amber, "Above %,.0f rpm".format(redlineRpm * ScoreCalc.HIGH_RPM_FRACTION), Fmt.duration(score.highRpmSeconds.toLong()))
-                ScoreRow(DashColors.Muted, "Idling", "${score.idlePercent}%")
+                ScoreRow(DashColors.Red, tr("Hard braking"), "${score.hardBrakes}")
+                ScoreRow(DashColors.Amber, tr("Hard acceleration"), "${score.hardAccels}")
+                ScoreRow(DashColors.Amber, tr("Above %,.0f rpm", redlineRpm * ScoreCalc.HIGH_RPM_FRACTION), Fmt.duration(score.highRpmSeconds.toLong()))
+                ScoreRow(DashColors.Muted, tr("Idling"), "${score.idlePercent}%")
             }
         }
         Text(
-            "Starts at 100. Hard braking and acceleration cost the most (marked on the speed graph); " +
-                "time at high revs and idling over 20% of the trip cost a little.",
+            tr("Starts at 100. Hard braking and acceleration cost the most (marked on the speed graph); " +
+                "time at high revs and idling over 20% of the trip cost a little."),
             color = DashColors.Muted, style = MaterialTheme.typography.labelSmall,
         )
     }

@@ -1,6 +1,7 @@
 package com.obddash
 
 import android.app.Application
+import android.content.res.Configuration
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -26,5 +27,10 @@ class ObdApp : Application() {
                     if (active) ObdService.start(this@ObdApp) else ObdService.stop(this@ObdApp)
                 }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        controller.refreshLanguage()
     }
 }

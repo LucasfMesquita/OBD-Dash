@@ -1,5 +1,6 @@
 package com.obddash.obd
 
+import com.obddash.tr
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
@@ -82,7 +83,7 @@ internal object BtSockets {
                 .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
                 .invoke(device, 1) as BluetoothSocket
         } catch (e: ReflectiveOperationException) {
-            throw IOException("Channel 1 isn't available on this phone", e)
+            throw IOException(tr("Channel 1 isn't available on this phone"), e)
         }
     }
 }

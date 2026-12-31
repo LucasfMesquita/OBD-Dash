@@ -1,5 +1,6 @@
 package com.obddash.ui
 
+import com.obddash.DEFAULT_CURRENCY
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -175,7 +176,8 @@ object Fmt {
     fun money(amount: Double?, symbol: String): String {
         if (amount == null) return "--"
         val number = if (amount >= 1000) "%,.0f".format(amount) else "%,.2f".format(amount)
-        return if (symbol.length > 1 && symbol.last().isLetter()) "$symbol $number" else "$symbol$number"
+        val spaced = symbol.length > 1 && (symbol.last().isLetter() || symbol == DEFAULT_CURRENCY)
+        return if (spaced) "$symbol $number" else "$symbol$number"
     }
 
     fun duration(seconds: Long): String {

@@ -25,6 +25,7 @@ import com.obddash.trips.Trip
 import com.obddash.trips.TripLog
 import com.obddash.trips.TripRecorder
 import com.obddash.trips.TripStore
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,7 @@ data class UiState(
     val imperial: Boolean = false,
     val carTheme: CarTheme = CarTheme.AUTO,
     val appTheme: AppTheme = AppTheme.DARK,
+    val language: AppLanguage = AppLanguage.SYSTEM,
     /** Tile keys (see [CAR_TILE_KEYS]) shown on the Android Auto screen, in order. */
     val carTiles: List<String> = DEFAULT_CAR_TILES,
     val bluetoothAvailable: Boolean = true,
@@ -159,7 +161,7 @@ data class UiState(
 }
 
 /** App-wide OBD connection and state, shared by the phone UI and the Android Auto screen. */
-class ObdController(app: Application) {
+class ObdController(private val app: Application) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -188,6 +190,9 @@ class ObdController(app: Application) {
     private val _state = MutableStateFlow(
         UiState(
             imperial = prefs.getBoolean(KEY_IMPERIAL, false),
+            language = (prefs.getString(KEY_LANGUAGE, null)
+                ?.let { name -> AppLanguage.entries.firstOrNull { it.name == name } } ?: AppLanguage.SYSTEM)
+                .also { useLanguage(it, phoneLocale()) },
             appTheme = prefs.getString(KEY_APP_THEME, null)
                 ?.let { name -> AppTheme.entries.firstOrNull { it.name == name } } ?: AppTheme.DARK,
             carTheme = prefs.getString(KEY_CAR_THEME, null)
@@ -272,6 +277,17 @@ class ObdController(app: Application) {
         prefs.edit().putString(KEY_APP_THEME, theme.name).apply()
         _state.update { it.copy(appTheme = theme) }
     }
+
+    fun setLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_LANGUAGE, language.name).apply()
+        useLanguage(language, phoneLocale())
+        _state.update { it.copy(language = language) }
+    }
+
+    /** Applies the chosen language again after Android resets it. */
+    fun refreshLanguage() = useLanguage(_state.value.language, phoneLocale())
+
+    private fun phoneLocale(): Locale = app.resources.configuration.locales[0]
 
     fun setCarTheme(theme: CarTheme) {
         prefs.edit().putString(KEY_CAR_THEME, theme.name).apply()
@@ -372,8 +388,8 @@ class ObdController(app: Application) {
             _state.update {
                 it.copy(
                     conn = ConnState.Connecting,
-                    message = if (reconnecting) "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…"
-                    else "Connecting to $name…",
+                    message = if (reconnecting) tr("Connection lost. Reconnecting (%d/%d)…", reconnectAttempt, MAX_RECONNECTS)
+                    else tr("Connecting to %s…", name),
                     deviceName = name,
                     demo = false, values = emptyMap(), voltage = null, protocol = null,
                     codes = if (reconnecting) it.codes else CodesState(),
@@ -389,9 +405,9 @@ class ObdController(app: Application) {
                 val lastMode = prefs.getString(KEY_SOCKET_MODE + address, null)
                     ?.let { saved -> SocketMode.entries.find { it.name == saved } }
                 val e = Elm327.connect(bt, device, lastMode, rounds = if (reconnecting) 1 else 2, link) { attempt, total ->
-                    if (!reconnecting) _state.update { it.copy(message = "Connecting to $name ($attempt/$total)…") }
+                    if (!reconnecting) _state.update { it.copy(message = tr("Connecting to %s (%d/%d)…", name, attempt, total)) }
                 }.also { elm = it }
-                _state.update { it.copy(message = "Talking to the car…") }
+                _state.update { it.copy(message = tr("Talking to the car…")) }
                 val protocol = e.initialize(
                     lastProtocol = prefs.getString(KEY_PROTOCOL + address, null),
                     thorough = !reconnecting,
@@ -445,7 +461,7 @@ class ObdController(app: Application) {
                     _state.update {
                         it.copy(
                             conn = ConnState.Connecting, values = emptyMap(),
-                            message = "Connection lost. Reconnecting ($reconnectAttempt/$MAX_RECONNECTS)…",
+                            message = tr("Connection lost. Reconnecting (%d/%d)…", reconnectAttempt, MAX_RECONNECTS),
                         )
                     }
                     delay(if (reconnectAttempt <= 3) 3_000L else 10_000L)
@@ -541,10 +557,10 @@ class ObdController(app: Application) {
         demoCodesCleared = false
         _state.update {
             it.copy(
-                conn = ConnState.Connected, demo = true, deviceName = "Demo", message = null,
-                protocol = "Simulated data", voltage = 14.1f, codes = CodesState(),
+                conn = ConnState.Connected, demo = true, deviceName = tr("Demo"), message = null,
+                protocol = tr("Simulated data"), voltage = 14.1f, codes = CodesState(),
                 supported = Pid.entries.filter { p -> p.dashboard }.toSet() + DEMO_EXTRAS,
-                rawSupported = DEMO_RAW.keys.sorted(), rawValues = DEMO_RAW, adapterVersion = "Demo adapter",
+                rawSupported = DEMO_RAW.keys.sorted(), rawValues = DEMO_RAW, adapterVersion = tr("Demo adapter"),
                 carVin = DEMO_VIN,
             )
         }
@@ -774,7 +790,7 @@ class ObdController(app: Application) {
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                setCodes { it.copy(loading = false, error = "Couldn't read codes: ${friendlyError(t)}") }
+                setCodes { it.copy(loading = false, error = tr("Couldn't read codes: %s", friendlyError(t))) }
             }
         }
     }
@@ -784,7 +800,7 @@ class ObdController(app: Application) {
         if (s.conn != ConnState.Connected || s.codes.loading) return
         if (s.demo) {
             demoCodesCleared = true
-            _state.update { it.copy(codes = demoCodes().copy(info = "Codes cleared.")) }
+            _state.update { it.copy(codes = demoCodes().copy(info = tr("Codes cleared."))) }
             return
         }
         val e = elm ?: return
@@ -795,13 +811,13 @@ class ObdController(app: Application) {
                 delay(1500) // give the ECU a moment before re-reading
                 val fresh = readAllCodes(e)
                 setCodes {
-                    if (ok) fresh.copy(info = "Codes cleared. If a fault is still present, the code will come back.")
-                    else fresh.copy(error = "The car refused to clear the codes. Try with the engine off and the ignition on.")
+                    if (ok) fresh.copy(info = tr("Codes cleared. If a fault is still present, the code will come back."))
+                    else fresh.copy(error = tr("The car refused to clear the codes. Try with the engine off and the ignition on."))
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                setCodes { it.copy(loading = false, error = "Couldn't clear codes: ${friendlyError(t)}") }
+                setCodes { it.copy(loading = false, error = tr("Couldn't clear codes: %s", friendlyError(t))) }
             }
         }
     }
@@ -834,12 +850,14 @@ class ObdController(app: Application) {
     // ---------------------------------------------------------------- helpers
 
     private fun friendlyError(t: Throwable): String = when (t) {
-        is SecurityException -> "Bluetooth permission was denied."
+        is SecurityException -> tr("Bluetooth permission was denied.")
         is EcuNotRespondingException -> t.message!!
-        is AdapterUnreachableException -> "Couldn't reach the adapter. Make sure it's plugged in, the ignition is on, " +
-            "and no other OBD app is connected to it.\n\n${t.message}"
-        is IOException -> "Lost connection to the adapter. Make sure it's plugged in, the ignition is on, " +
-            "and no other app is connected to it."
+        is AdapterUnreachableException -> tr(
+            "Couldn't reach the adapter. Make sure it's plugged in, the ignition is on, " +
+                "and no other OBD app is connected to it."
+        ) + "\n\n${t.message}"
+        is IOException -> tr("Lost connection to the adapter. Make sure it's plugged in, the ignition is on, " +
+            "and no other app is connected to it.")
         else -> t.message ?: t.javaClass.simpleName
     }
 
@@ -853,6 +871,7 @@ class ObdController(app: Application) {
         const val KEY_IMPERIAL = "imperial"
         const val KEY_CAR_THEME = "car_theme"
         const val KEY_APP_THEME = "app_theme"
+        const val KEY_LANGUAGE = "language"
         const val KEY_CAR_TILES = "car_tiles"
         const val KEY_LAST = "last_device"
         const val KEY_PROTOCOL_CHOICE = "protocol_choice"

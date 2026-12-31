@@ -1,5 +1,6 @@
 package com.obddash.ui
 
+import com.obddash.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -132,18 +133,18 @@ private fun ProtocolPicker(s: UiState, onProtocol: (ObdProtocol) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Protocol to use", color = DashColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                if (inUse) Text("A change applies the next time you connect", color = DashColors.Muted, fontSize = 11.sp)
+                Text(tr("Protocol to use"), color = DashColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                if (inUse) Text(tr("A change applies the next time you connect"), color = DashColors.Muted, fontSize = 11.sp)
             }
-            Text(s.protocolChoice.label, color = DashColors.Accent, style = MaterialTheme.typography.labelLarge)
-            Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose protocol", tint = DashColors.Accent)
+            Text(tr(s.protocolChoice.label), color = DashColors.Accent, style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Default.ArrowDropDown, contentDescription = tr("Choose protocol"), tint = DashColors.Accent)
         }
         DropdownMenu(open, onDismissRequest = { open = false }, containerColor = DashColors.SurfaceHigh) {
             ObdProtocol.entries.forEach { p ->
                 DropdownMenuItem(
                     text = {
                         Text(
-                            if (p == ObdProtocol.AUTO) p.label else "${p.number} · ${p.label}",
+                            if (p == ObdProtocol.AUTO) tr(p.label) else "${p.number} · ${tr(p.label)}",
                             color = if (p == s.protocolChoice) DashColors.Accent else DashColors.Text,
                         )
                     },
@@ -180,41 +181,41 @@ private fun statusItems(s: UiState, info: LinkInfo): List<StatusItem> {
     }
     if (s.demo) {
         return listOf(
-            StatusItem("Adapter", "Demo mode", plain),
-            StatusItem("Car (ECU)", "Simulated", plain),
+            StatusItem(tr("Adapter"), tr("Demo mode"), plain),
+            StatusItem(tr("Car (ECU)"), tr("Simulated"), plain),
         )
     }
-    val mode = info.socketMode?.label?.lowercase()
+    val mode = info.socketMode?.let { tr(it.label).lowercase() }
     val adapter = when (info.adapter) {
-        LinkStep.IDLE -> "Not connected"
-        LinkStep.BUSY -> "Connecting…"
-        LinkStep.OK -> if (info.closed) "Reached, now closed" else "Connected" + (mode?.let { " ($it)" } ?: "")
-        LinkStep.FAILED -> "Failed"
+        LinkStep.IDLE -> tr("Not connected")
+        LinkStep.BUSY -> tr("Connecting…")
+        LinkStep.OK -> if (info.closed) tr("Reached, now closed") else tr("Connected") + (mode?.let { " ($it)" } ?: "")
+        LinkStep.FAILED -> tr("Failed")
     }
     val ecu = when (info.ecu) {
-        LinkStep.IDLE -> "Not connected"
-        LinkStep.BUSY -> "Searching…"
-        LinkStep.OK -> "Answering"
-        LinkStep.FAILED -> "No answer"
+        LinkStep.IDLE -> tr("Not connected")
+        LinkStep.BUSY -> tr("Searching…")
+        LinkStep.OK -> tr("Answering")
+        LinkStep.FAILED -> tr("No answer")
     }
     val live = info.maxRate > 0f
     val faults = info.errors + info.silent
     return listOf(
-        StatusItem("Bluetooth", if (s.bluetoothOn) "On" else "Off", if (s.bluetoothOn) DashColors.Green else DashColors.Red),
-        StatusItem("Adapter", adapter, color(info.adapter)),
-        StatusItem("Car (ECU)", ecu, color(info.ecu)),
-        StatusItem("OBD protocol", info.protocol ?: "--", color(info.ecu)),
+        StatusItem("Bluetooth", if (s.bluetoothOn) tr("On") else tr("Off"), if (s.bluetoothOn) DashColors.Green else DashColors.Red),
+        StatusItem(tr("Adapter"), adapter, color(info.adapter)),
+        StatusItem(tr("Car (ECU)"), ecu, color(info.ecu)),
+        StatusItem(tr("OBD protocol"), info.protocol ?: "--", color(info.ecu)),
         StatusItem(
-            "Read speed",
-            if (live) "%.1f/s · avg %.1f · max %.1f".format(info.rate, info.averageRate, info.maxRate) else "--",
+            tr("Read speed"),
+            if (live) tr("%.1f/s · avg %.1f · max %.1f", info.rate, info.averageRate, info.maxRate) else "--",
             if (live && info.rate > 0f) DashColors.Green else plain,
         ),
-        StatusItem("Response time", info.responseMs?.let { "$it ms" } ?: "--", plain),
-        StatusItem("Adapter version", info.version ?: "--", plain),
-        StatusItem("Battery voltage", (s.voltage ?: info.voltage)?.let { "%.1f V".format(it) } ?: "--", plain),
-        StatusItem("Commands sent", "${info.commands}", plain),
+        StatusItem(tr("Response time"), info.responseMs?.let { "$it ms" } ?: "--", plain),
+        StatusItem(tr("Adapter version"), info.version ?: "--", plain),
+        StatusItem(tr("Battery voltage"), (s.voltage ?: info.voltage)?.let { "%.1f V".format(it) } ?: "--", plain),
+        StatusItem(tr("Commands sent"), "${info.commands}", plain),
         StatusItem(
-            "Faults", "${info.errors} errors · ${info.silent} silent",
+            tr("Faults"), tr("%d errors · %d silent", info.errors, info.silent),
             when {
                 info.commands == 0 -> plain
                 faults == 0 -> DashColors.Green
@@ -266,15 +267,15 @@ private fun Terminal(
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.weight(1f),
             )
-            if (onConnect != null) Action("Connect", onConnect)
+            if (onConnect != null) Action(tr("Connect"), onConnect)
             if (info.lines.isNotEmpty()) {
-                Action(if (paused) "Resume" else "Pause", onPause)
-                Action("Copy") { clipboard.setText(AnnotatedString(info.lines.joinToString("\n", transform = ::plainText))) }
+                Action(if (paused) tr("Resume") else tr("Pause"), onPause)
+                Action(tr("Copy")) { clipboard.setText(AnnotatedString(info.lines.joinToString("\n", transform = ::plainText))) }
             }
         }
         if (info.lines.isEmpty()) {
             Text(
-                "Commands and replies appear here once you connect to an adapter.",
+                tr("Commands and replies appear here once you connect to an adapter."),
                 color = DashColors.Muted,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp),

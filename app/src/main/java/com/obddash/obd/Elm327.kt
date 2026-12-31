@@ -1,5 +1,6 @@
 package com.obddash.obd
 
+import com.obddash.tr
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -21,7 +22,7 @@ import kotlin.concurrent.thread
 
 /** [details] says what the adapter reported for each protocol. */
 class EcuNotRespondingException(details: String) : IOException(
-    "The adapter is connected, but the car didn't answer. Turn the ignition ON (or start the engine) and try again." +
+    tr("The adapter is connected, but the car didn't answer. Turn the ignition ON (or start the engine) and try again.") +
         "\n\n$details"
 )
 
@@ -54,7 +55,7 @@ class Elm327 internal constructor(
     private val reader = thread(isDaemon = true, name = "elm327-reader") {
         val buf = ByteArray(256)
         val sb = StringBuilder()
-        var error: IOException = IOException("Adapter closed the connection")
+        var error: IOException = IOException(tr("Adapter closed the connection"))
         try {
             while (true) {
                 val n = input.read(buf)
@@ -70,7 +71,7 @@ class Elm327 internal constructor(
                 }
             }
         } catch (e: IOException) {
-            error = IOException("Lost connection to the adapter", e)
+            error = IOException(tr("Lost connection to the adapter"), e)
         } finally {
             replies.close(error)
         }
@@ -101,7 +102,7 @@ class Elm327 internal constructor(
         if (reply == null) {
             outOfStep = true
             if (++consecutiveTimeouts >= MAX_SILENT_COMMANDS) {
-                throw IOException("The adapter stopped responding")
+                throw IOException(tr("The adapter stopped responding"))
             }
             return@withLock ""
         }
@@ -122,7 +123,7 @@ class Elm327 internal constructor(
                 return
             }
         }
-        throw IOException("connected, but the adapter didn't reply")
+        throw IOException(tr("connected, but the adapter didn't reply"))
     }
 
     /**
@@ -151,10 +152,10 @@ class Elm327 internal constructor(
         }
         if (!found) {
             throw EcuNotRespondingException(
-                "${version ?: "Unknown adapter"} · ${voltage.ifEmpty { "no voltage" }}\n" +
+                "${version ?: tr("Unknown adapter")} · ${voltage.ifEmpty { tr("no voltage") }}\n" +
                     attempts.entries.joinToString("\n") { "${it.key}: ${it.value}" } +
                     if (only == ObdProtocol.AUTO) ""
-                    else "\nOnly ${only.label} was tried. Choose Automatic on the Adapter tab to try them all."
+                    else "\n" + tr("Only %s was tried. Choose Automatic on the Adapter tab to try them all.", tr(only.label))
             )
         }
 
@@ -165,7 +166,7 @@ class Elm327 internal constructor(
         protocolNumber = number
         // Protocol numbers 6–9 (and A–C on STN chips) are CAN, which formats DTC replies differently.
         isCan = if (number != null) number in setOf("6", "7", "8", "9", "A", "B", "C") else "CAN" in name
-        return name.ifEmpty { "Unknown protocol" }
+        return name.ifEmpty { tr("Unknown protocol") }
     }
 
     private suspend fun configure() {
@@ -189,7 +190,7 @@ class Elm327 internal constructor(
 
     private suspend fun carAnswers(timeoutMs: Long): Boolean {
         val reply = send("0100", timeoutMs)
-        attempts[if (selected == "0") "Auto" else "Protocol $selected"] = summary(reply)
+        attempts[if (selected == "0") tr("Auto") else tr("Protocol %s", selected)] = summary(reply)
         if (ObdParser.dataBytes(reply, 0x00).isNotEmpty()) return true
         // "NO DATA" means the bus works but nobody answered this request, so ask for the RPM instead.
         return "NO DATA" in reply && ObdParser.dataBytes(send("010C", timeoutMs), 0x0C).isNotEmpty()
@@ -199,7 +200,7 @@ class Elm327 internal constructor(
     private val attempts = LinkedHashMap<String, String>()
 
     private fun summary(reply: String): String =
-        reply.split('\r', '\n').map { it.trim() }.lastOrNull { it.isNotEmpty() }?.take(40) ?: "no reply"
+        reply.split('\r', '\n').map { it.trim() }.lastOrNull { it.isNotEmpty() }?.take(40) ?: tr("no reply")
 
     private suspend fun recover(only: ObdProtocol): Boolean {
         send("ATWS", 4000)    // warm restart
@@ -381,7 +382,7 @@ class Elm327 internal constructor(
                     throw t
                 }
             }
-            throw AdapterUnreachableException(failures.entries.joinToString("\n") { "${it.key.label}: ${it.value}" })
+            throw AdapterUnreachableException(failures.entries.joinToString("\n") { "${tr(it.key.label)}: ${it.value}" })
         }
     }
 }

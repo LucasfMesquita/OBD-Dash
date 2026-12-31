@@ -60,6 +60,10 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        // Tests compare the English texts, whatever language the computer uses.
+        unitTests.all { it.systemProperty("user.language", "en") }
+    }
 }
 
 dependencies {

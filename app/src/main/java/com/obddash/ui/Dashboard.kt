@@ -1,5 +1,6 @@
 package com.obddash.ui
 
+import com.obddash.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +69,7 @@ fun Dashboard(s: UiState) {
         ) {
             ArcGauge(
                 value = rpm, min = 0f, max = s.profile.rpmGaugeMax, majorStep = 1000f,
-                label = "Engine", unit = "rpm", tickDivisor = 1000f, redline = redline,
+                label = tr("Engine"), unit = "rpm", tickDivisor = 1000f, redline = redline,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -84,7 +85,7 @@ fun Dashboard(s: UiState) {
                 value = speed, min = 0f,
                 max = if (s.imperial) 160f else 240f,
                 majorStep = if (s.imperial) 20f else 40f,
-                label = "Speed", unit = if (s.imperial) "mph" else "km/h",
+                label = tr("Speed"), unit = if (s.imperial) "mph" else "km/h",
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -144,7 +145,7 @@ private fun GaugeWithGraph(
             modifier = Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 6.dp),
         )
         Text(
-            "LAST 60 S",
+            tr("LAST 60 S"),
             color = DashColors.Muted.copy(alpha = 0.7f),
             style = MaterialTheme.typography.labelSmall,
             fontSize = 9.sp,
@@ -225,8 +226,8 @@ private fun StatusLine(s: UiState) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         s.protocol?.let { StatusChip(it, DashColors.Muted) }
-        if (!s.demo) StatusChip("%.1f readings/s".format(s.readingsPerSec), DashColors.Accent)
-        if (s.recordingTripId != null) StatusChip("● Trip ${Fmt.distance(s.tripDistanceKm, s.imperial)}", DashColors.Red)
+        if (!s.demo) StatusChip(tr("%.1f readings/s", s.readingsPerSec), DashColors.Accent)
+        if (s.recordingTripId != null) StatusChip(tr("● Trip %s", Fmt.distance(s.tripDistanceKm, s.imperial)), DashColors.Red)
     }
 }
 
@@ -251,7 +252,7 @@ internal fun buildTiles(s: UiState): List<TileData> {
     val tiles = mutableListOf<TileData>()
     val v = s.voltage
     tiles += TileData(
-        label = "Battery",
+        label = tr("Battery"),
         value = v?.let { "%.1f".format(it) } ?: "--",
         unit = "V",
         historyKey = VOLTAGE_KEY,
@@ -266,9 +267,9 @@ internal fun buildTiles(s: UiState): List<TileData> {
         val tank = s.profile.tankLitresValue
         val label = if (pid == Pid.FUEL_LEVEL && tank != null && raw != null) {
             val litres = tank * raw / 100f
-            "${pid.label} · " + if (s.imperial) "%.1f gal".format(litres * 0.264172f) else "%.0f L".format(litres)
+            "${tr(pid.label)} · " + if (s.imperial) "%.1f gal".format(litres * 0.264172f) else "%.0f L".format(litres)
         } else {
-            pid.label
+            tr(pid.label)
         }
         tiles += TileData(
             label = label,
@@ -283,7 +284,7 @@ internal fun buildTiles(s: UiState): List<TileData> {
     // Instant economy and trip average, from the same fuel estimate as the Trips tab.
     if (FuelEstimate.possible(s.supported, s.profile)) {
         tiles += TileData(
-            label = "Instant economy",
+            label = tr("Instant economy"),
             value = s.instantKmPerLiter?.let { "%.1f".format(if (s.imperial) it * KM_PER_L_TO_MPG else it) } ?: "--",
             unit = if (s.imperial) "mpg" else "km/L",
             historyKey = FUEL_INSTANT_KEY,
@@ -291,7 +292,7 @@ internal fun buildTiles(s: UiState): List<TileData> {
         )
         val kmL = s.tripKmPerLiter
         tiles += TileData(
-            label = "Trip fuel avg",
+            label = tr("Trip fuel avg"),
             value = kmL?.let { "%.1f".format(if (s.imperial) it * KM_PER_L_TO_MPG else it) } ?: "--",
             unit = if (s.imperial) "mpg" else "km/L",
             historyKey = FUEL_AVG_KEY,

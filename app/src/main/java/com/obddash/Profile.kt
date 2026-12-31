@@ -34,7 +34,7 @@ data class Profile(
     val fuelPrice: String = "",
     /** "L" or "gal": the unit [fuelPrice] was entered in, so switching units doesn't change its meaning. */
     val fuelPriceUnit: String = "L",
-    /** Shown before costs, e.g. "$" or "Rs". Blank uses the phone's currency. */
+    /** Shown before costs, e.g. "$" or "Rs". Blank means Brazilian reais. */
     val currency: String = "",
     /** Flex cars: how much of the tank is pump ethanol, in %. Blank means only petrol. */
     val ethanolPercent: String = "",
@@ -52,7 +52,7 @@ data class Profile(
         get() = listOfNotNull(
             year.trim().takeIf { it.isNotEmpty() },
             if (nickname.isNotBlank()) listOf(make, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { null } else null,
-            fuel.label,
+            tr(fuel.label),
             engineLitres.toFloatOrNull()?.let { "%.1f L".format(it) },
         ).joinToString(" · ")
 
@@ -79,9 +79,7 @@ data class Profile(
             ?.let { if (fuelPriceUnit == "gal") it / LITERS_PER_GALLON else it }
 
     val currencySymbol: String
-        get() = currency.trim().ifBlank {
-            runCatching { java.util.Currency.getInstance(java.util.Locale.getDefault()).symbol }.getOrDefault("$")
-        }
+        get() = currency.trim().ifBlank { DEFAULT_CURRENCY }
 
     /** Redline in rpm; defaults depend on fuel type (diesels rev lower). */
     val redlineRpm: Float
@@ -121,6 +119,8 @@ data class Profile(
         )
     }
 }
+
+const val DEFAULT_CURRENCY = "R$"
 
 /** US gallon. */
 const val LITERS_PER_GALLON = 3.785411784

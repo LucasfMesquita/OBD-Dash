@@ -1,5 +1,7 @@
 package com.obddash.car
 
+import com.obddash.AppLanguage
+import com.obddash.tr
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Rect
@@ -78,7 +80,7 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 controller.state
-                    .map { StripKey(it.conn, it.imperial, it.carTheme, it.codes.stored.size + it.codes.pending.size) }
+                    .map { StripKey(it.conn, it.imperial, it.carTheme, it.language, it.codes.stored.size + it.codes.pending.size) }
                     .distinctUntilChanged()
                     .collect { invalidate() }
             }
@@ -93,20 +95,20 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
             val count = s.codes.stored.size + s.codes.pending.size
             strip.addAction(
                 Action.Builder()
-                    .setTitle(if (count > 0) "Codes ($count)" else "Codes")
+                    .setTitle(if (count > 0) tr("Codes (%d)", count) else tr("Codes"))
                     .setOnClickListener { screenManager.push(CodesCarScreen(carContext)) }
                     .build()
             )
         } else if (s.conn != ConnState.Connecting) {
             strip.addAction(
                 Action.Builder()
-                    .setTitle("Connect")
+                    .setTitle(tr("Connect"))
                     .setOnClickListener { onConnectClicked() }
                     .build()
             )
             strip.addAction(
                 Action.Builder()
-                    .setTitle("Demo")
+                    .setTitle(tr("Demo"))
                     .setOnClickListener { controller.startDemo() }
                     .build()
             )
@@ -119,7 +121,7 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         )
         strip.addAction(
             Action.Builder()
-                .setTitle(s.carTheme.label)
+                .setTitle(tr(s.carTheme.label))
                 .setOnClickListener { controller.cycleCarTheme() }
                 .build()
         )
@@ -129,12 +131,12 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     private fun onConnectClicked() {
         permissionOk = hasPermission()
         if (!permissionOk) {
-            CarToast.makeText(carContext, "Open OBD Dash on your phone to allow Bluetooth", CarToast.LENGTH_LONG).show()
+            CarToast.makeText(carContext, tr("Open OBD Dash on your phone to allow Bluetooth"), CarToast.LENGTH_LONG).show()
             return
         }
         controller.refreshDevices()
         if (!controller.connectLastIfIdle()) {
-            CarToast.makeText(carContext, "Connect to your adapter once from the phone app first", CarToast.LENGTH_LONG).show()
+            CarToast.makeText(carContext, tr("Connect to your adapter once from the phone app first"), CarToast.LENGTH_LONG).show()
         }
     }
 
@@ -220,7 +222,7 @@ class CarDashScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     }
 
     /** What the action strip shows; the template is rebuilt only when this changes. */
-    private data class StripKey(val conn: ConnState, val imperial: Boolean, val theme: CarTheme, val codeCount: Int)
+    private data class StripKey(val conn: ConnState, val imperial: Boolean, val theme: CarTheme, val language: AppLanguage, val codeCount: Int)
 
     private companion object {
         const val TAG = "OBDDashCar"

@@ -1,5 +1,7 @@
 package com.obddash.obd
 
+import com.obddash.tr
+
 /** Hears everything that happens on the link to the adapter. */
 interface LinkListener {
     /** A socket was opened, or failed to open with [error]. */
@@ -73,7 +75,7 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
         rateSum = 0.0
         rateCount = 0
         info = LinkInfo(revision = info.revision, adapter = LinkStep.BUSY)
-        note(if (reconnecting) "Reconnecting to $name" else "Connecting to $name")
+        note(if (reconnecting) tr("Reconnecting to %s", name) else tr("Connecting to %s", name))
     }
 
     @Synchronized
@@ -81,9 +83,9 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
         recording?.add("Bluetooth: ${mode.label} " + if (error == null) "connected" else "failed: $error")
         if (error == null) {
             info = info.copy(socketMode = mode)
-            note("Bluetooth open (${mode.label.lowercase()})")
+            note(tr("Bluetooth open (%s)", tr(mode.label).lowercase()))
         } else {
-            note("Bluetooth ${mode.label.lowercase()} failed: $error", LineKind.PROBLEM)
+            note(tr("Bluetooth %s failed: %s", tr(mode.label).lowercase(), error), LineKind.PROBLEM)
         }
     }
 
@@ -110,14 +112,14 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
             )
             command == "ATRV" -> ObdParser.voltage(reply.orEmpty())?.let { info = info.copy(voltage = it) }
             command.startsWith("ATSP") -> info = info.copy(
-                ecu = LinkStep.BUSY, protocol = "Trying: " + (ObdProtocol.of(command.drop(4))?.label ?: command.drop(4)),
+                ecu = LinkStep.BUSY, protocol = tr("Trying: %s", ObdProtocol.of(command.drop(4))?.let { tr(it.label) } ?: command.drop(4)),
             )
         }
         // The VIN identifies the car, and this screen gets shared in screenshots.
-        val shown = if (command == "0902" && !problem) "(VIN hidden)" else text.joinToString(" | ")
+        val shown = if (command == "0902" && !problem) tr("(VIN hidden)") else text.joinToString(" | ")
         line(
             command,
-            if (reply == null) "no reply in $millis ms" else "${shown.ifEmpty { "(empty)" }}  ${millis}ms",
+            if (reply == null) tr("no reply in %d ms", millis) else "${shown.ifEmpty { tr("(empty)") }}  ${millis}ms",
             if (problem) LineKind.PROBLEM else LineKind.NORMAL,
         )
     }
@@ -129,7 +131,7 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
         info = info.copy(
             adapter = LinkStep.OK, ecu = LinkStep.OK, protocol = protocol, version = version ?: info.version,
         )
-        note("Car answered: $protocol")
+        note(tr("Car answered: %s", protocol))
     }
 
     /** Called about once a second while reading sensors. */
@@ -153,7 +155,7 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
             ecu = if (noCar) LinkStep.FAILED else LinkStep.IDLE,
             protocol = null, rate = 0f,
         )
-        note(if (noCar) "The car didn't answer on any protocol" else "Link failed: ${error.message}", LineKind.PROBLEM)
+        note(if (noCar) tr("The car didn't answer on any protocol") else tr("Link failed: %s", error.message), LineKind.PROBLEM)
     }
 
     /** The user disconnected or cancelled. */
@@ -162,7 +164,7 @@ class LinkMonitor(private val clock: () -> Long = System::currentTimeMillis) : L
         recording = null
         if (info.adapter == LinkStep.IDLE || info.closed || info.adapter == LinkStep.FAILED) return
         info = info.copy(adapter = LinkStep.IDLE, ecu = LinkStep.IDLE, protocol = null, rate = 0f)
-        note("Disconnected")
+        note(tr("Disconnected"))
     }
 
     private fun note(text: String, kind: LineKind = LineKind.NOTE) = line(null, text, kind)

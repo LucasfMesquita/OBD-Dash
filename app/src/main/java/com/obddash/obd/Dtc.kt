@@ -1,7 +1,9 @@
 package com.obddash.obd
 
+import com.obddash.tr
+
 data class Dtc(val code: String) {
-    val description: String get() = DtcParser.describe(code)
+    val description: String get() = tr(DtcParser.describe(code))
     val manufacturerSpecific: Boolean
         get() = code.length == 5 && if (code[0] == 'P') code[1] in "13" else code[1] in "12"
 }

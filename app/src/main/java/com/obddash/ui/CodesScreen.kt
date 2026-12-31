@@ -1,5 +1,6 @@
 package com.obddash.ui
 
+import com.obddash.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -67,9 +68,9 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!connected) {
                 DashCard {
-                    Text("Trouble codes", fontWeight = FontWeight.SemiBold)
+                    Text(tr("Trouble codes"), fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Connect to your adapter on the Live tab (or start demo mode) to read and clear trouble codes.",
+                        tr("Connect to your adapter on the Live tab (or start demo mode) to read and clear trouble codes."),
                         color = DashColors.Muted,
                     )
                 }
@@ -83,7 +84,7 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
                         CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text("Reading from the car…", color = DashColors.Muted)
+                        Text(tr("Reading from the car…"), color = DashColors.Muted)
                     }
                 }
                 c.error?.let { DashCard(accent = DashColors.Red) { Text(it) } }
@@ -92,20 +93,20 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
                 if (c.read && !c.loading) {
                     if (c.stored.isEmpty() && c.pending.isEmpty()) {
                         DashCard(accent = DashColors.Green) {
-                            Text("No trouble codes", fontWeight = FontWeight.SemiBold, color = DashColors.Green)
-                            Text("The car isn't reporting any stored or pending faults.")
+                            Text(tr("No trouble codes"), fontWeight = FontWeight.SemiBold, color = DashColors.Green)
+                            Text(tr("The car isn't reporting any stored or pending faults."))
                         }
                     } else {
-                        CodeSection("Stored", "Confirmed faults. These turn on the check-engine light.", c.stored)
-                        CodeSection("Pending", "Faults seen once that haven't been confirmed yet.", c.pending)
+                        CodeSection(tr("Stored"), tr("Confirmed faults. These turn on the check-engine light."), c.stored)
+                        CodeSection(tr("Pending"), tr("Faults seen once that haven't been confirmed yet."), c.pending)
                     }
                     c.readiness?.takeIf { it.monitors.isNotEmpty() }?.let { ReadinessCard(it) }
                 }
             }
 
             Text(
-                "Descriptions are the generic SAE meanings. Manufacturer-specific codes (for example P1xxx) " +
-                    "mean different things on different makes, so look those up for your car.",
+                tr("Descriptions are the generic SAE meanings. Manufacturer-specific codes (for example P1xxx) " +
+                    "mean different things on different makes, so look those up for your car."),
                 color = DashColors.Muted,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -115,18 +116,18 @@ fun CodesScreen(s: UiState, onRead: () -> Unit, onClear: () -> Unit) {
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Clear trouble codes?") },
+            title = { Text(tr("Clear trouble codes?")) },
             text = {
                 Text(
-                    "This turns off the check-engine light and resets the emissions readiness monitors. " +
+                    tr("This turns off the check-engine light and resets the emissions readiness monitors. " +
                         "It doesn't fix the underlying problem, and the car may need several drives before it " +
-                        "can pass an emissions inspection. It's best done with the engine off and the ignition on."
+                        "can pass an emissions inspection. It's best done with the engine off and the ignition on.")
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear codes", color = DashColors.Red) }
+                TextButton(onClick = { confirmClear = false; onClear() }) { Text(tr("Clear codes"), color = DashColors.Red) }
             },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(tr("Cancel")) } },
         )
     }
 }
@@ -143,9 +144,9 @@ private fun StatusCard(
     DashCard(accent = if (milOn == true) DashColors.Amber else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("CHECK ENGINE LIGHT", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
+                Text(tr("CHECK ENGINE LIGHT"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
                 Text(
-                    when (milOn) { true -> "ON"; false -> "OFF"; null -> "—" },
+                    when (milOn) { true -> tr("ON"); false -> tr("OFF"); null -> "—" },
                     fontSize = 36.sp,
                     fontFamily = DashFonts.Display,
                     fontWeight = FontWeight.Bold,
@@ -153,7 +154,7 @@ private fun StatusCard(
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("STORED CODES", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
+                Text(tr("STORED CODES"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
                 Text(
                     storedCount?.toString() ?: "—",
                     fontSize = 36.sp,
@@ -164,10 +165,10 @@ private fun StatusCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GradientButton(
-                if (read) "Read again" else "Read codes", onRead, Modifier.weight(1f), enabled = !loading,
+                if (read) tr("Read again") else tr("Read codes"), onRead, Modifier.weight(1f), enabled = !loading,
             )
             GhostButton(
-                "Clear codes",
+                tr("Clear codes"),
                 onClick = { if (!loading && read) onClear() },
                 modifier = Modifier.weight(1f),
                 color = if (!loading && read) DashColors.Red else DashColors.Muted,
@@ -182,7 +183,7 @@ private fun ReadinessCard(r: Readiness) {
     DashCard(accent = if (r.allComplete) DashColors.Green else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("EMISSIONS READINESS", color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
+                Text(tr("EMISSIONS READINESS"), color = DashColors.Muted, style = MaterialTheme.typography.labelSmall)
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         "${r.completeCount} / ${r.monitors.size}",
@@ -191,11 +192,11 @@ private fun ReadinessCard(r: Readiness) {
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("complete", color = DashColors.Muted, modifier = Modifier.padding(bottom = 8.dp))
+                    Text(tr("complete"), color = DashColors.Muted, modifier = Modifier.padding(bottom = 8.dp))
                 }
             }
-            if (r.allComplete) Pill("All complete", DashColors.Green)
-            else Pill("$notReady not ready", DashColors.Amber)
+            if (r.allComplete) Pill(tr("All complete"), DashColors.Green)
+            else Pill(tr("%d not ready", notReady), DashColors.Amber)
         }
         Column {
             r.monitors.forEachIndexed { i, m ->
@@ -204,9 +205,12 @@ private fun ReadinessCard(r: Readiness) {
             }
         }
         Text(
-            "These are the car's own emissions self-tests${if (r.diesel) " (diesel set)" else ""}. " +
-                "Clearing codes or disconnecting the battery resets them, and they finish again after a few days " +
-                "of normal driving. Inspection rules differ by region, and some allow one or two incomplete monitors.",
+            tr(
+                "These are the car's own emissions self-tests%s. Clearing codes or disconnecting the battery resets them, " +
+                    "and they finish again after a few days of normal driving. Inspection rules differ by region, and some allow " +
+                    "one or two incomplete monitors.",
+                if (r.diesel) tr(" (diesel set)") else "",
+            ),
             color = DashColors.Muted,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -223,11 +227,11 @@ private fun MonitorRow(m: Monitor) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(m.name)
-            if (m.continuous) Text("Runs continuously", color = DashColors.Muted, style = MaterialTheme.typography.bodySmall)
+            Text(tr(m.name))
+            if (m.continuous) Text(tr("Runs continuously"), color = DashColors.Muted, style = MaterialTheme.typography.bodySmall)
         }
         Text(
-            if (m.complete) "Complete" else "Not ready",
+            if (m.complete) tr("Complete") else tr("Not ready"),
             color = if (m.complete) DashColors.Green else DashColors.Amber,
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
@@ -262,7 +266,7 @@ private fun DtcRow(d: Dtc) {
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(d.description)
-                if (d.manufacturerSpecific) Pill("Manufacturer-specific", DashColors.Muted)
+                if (d.manufacturerSpecific) Pill(tr("Manufacturer-specific"), DashColors.Muted)
             }
         }
     }
